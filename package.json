@@ -1,0 +1,26 @@
+{
+  "name": "omp-acp-task-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reference OMP extension: a thin ACP external task runtime plus an agy profile and a narrow agent-control MCP gateway.",
+  "license": "MIT",
+  "omp": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "bun": ">=1.2.0",
+    "node": ">=22.6.0"
+  }
+}

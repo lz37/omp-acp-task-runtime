@@ -1,81 +1,224 @@
-# omp-acp-task-runtime (scaffold)
+# omp-acp-task-runtime
 
-Reference OMP extension for a **thin ACP external task runtime** and an `agy` profile.
+Reference OMP extension implementing a **thin ACP external task runtime** (`acp`)
+plus an `agy` profile and a narrow **agent-control MCP gateway**.
 
-> **Status: scaffolding only. Implementation is paused until the OMP core task-runtime
-> API is frozen.** This repository currently contains the Nix dev shell, the plugin
-> manifest, a clearly marked mirror of the expected core contract, and the test-harness
-> layout. The ACP adapter, agent-control gateway, `agy` profile, and tests are **not
-> implemented or committed yet**.
+The coding plane is thin by construction: the remote ACP agent owns its system
+prompt, tools, history, model, and workspace. OMP sends the exact task prompt and
+observes progress. The only MCP server ever advertised is the adaptor-owned
+agent-control gateway; OMP's coding tools, prompts, skills, rules, context files,
+history, and MCP servers are never injected. Core authorizes every control
+operation; this adaptor only maps names and transport.
 
 ## Core API requirement
 
-This extension requires an OMP core build that exposes:
+Built against the landed core task-runtime API:
 
-```ts
-pi.registerTaskRuntime(runtime: TaskRuntime): void;
-pi.unregisterTaskRuntime(id: string): void;
+| | |
+| --- | --- |
+| Core checkout | `/path/to/oh-my-pi` |
+| Branch | `feat/external-task-runtime` |
+| Commit | `4e7aa1db748acf2648859b16f95329922ac450e4` |
+| Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
+| Contract docs | `docs/task-runtimes.md` |
+| Types | `packages/coding-agent/src/task/runtime/types.ts` |
+
+Required extension API: `pi.registerTaskRuntime(runtime)` (and optional
+`pi.unregisterTaskRuntime(id)`). Loading into a core without it throws; nothing
+silently falls back to the native `"omp"` runtime.
+
+`src/core.ts` is a **type-only re-export layer** for the real core contract
+(`@oh-my-pi/pi-coding-agent/task/runtime/types`). It is erased at runtime, so
+the extension loads in a compiled OMP binary without the core package installed.
+Typechecking needs a local core link (see below).
+
+## Install
+
+OMP discovers installed plugin entry points from the package manifest's
+`omp.extensions` field (also `pi.extensions`; see `docs/extension-loading.md` in
+core). This package declares:
+
+```json
+{ "omp": { "extensions": ["./src/index.ts"] } }
 ```
 
-That API is the subject of the core branch `feat/external-task-runtime` and is **not**
-present in OMP `18.12.5`. Loading this extension into an older core must fail loudly;
-nothing may silently fall back to the built-in `"omp"` runtime.
+Either install/link this repository as an OMP extension package, or point a
+user-level extension entry at it:
 
-`src/contract.ts` mirrors the expected `TaskRuntime`, `TaskRuntimeHandle`,
-`TaskRuntimeCapabilities`, spawn request, sinks, and binding types from the design
-(`tmp/agy-external-task-runtime-design.md` §A/§B). It is explicitly marked as an
-**integration point**: once the core API is frozen, replace it with type-only imports
-from `@oh-my-pi/pi-coding-agent` (or the published task-runtime subpath). The adapter
-must not grow a second, divergent contract.
-
-## Layout
-
-```
-.
-├── flake.nix                 # Bun + Node 24 + TypeScript dev shell
-├── package.json              # OMP plugin manifest (`omp.extensions`) + scripts
-├── tsconfig.json             # strict, NodeNext, noEmit
-├── src/
-│   └── contract.ts           # EXPECTED core API mirror (not yet imported from core)
-├── test/
-│   └── README.md             # planned fake-ACP harness shape
-└── wip/                      # UNCOMMITTED draft ACP wire code; not part of the scaffold
+```yaml
+# ~/.omp/agent/config.yml
+extensions:
+  - /absolute/path/to/omp-acp-task-runtime/src/index.ts
 ```
 
-`wip/` is intentionally untracked. It contains early ACP v1 wire/transport/process code
-written before the freeze. Do not treat it as the final adapter.
+A `task.runtimes` profile must exist for the `acp` runtime; see below. Profiles
+are user-scoped executable configuration. Core rejects a project layer that
+defines `task.runtimes`.
 
-## Development shell
+## `agy` configuration
+
+See [`examples/agy.config.yml`](examples/agy.config.yml) and
+[`examples/remote-worker.md`](examples/remote-worker.md). Minimal profile:
+
+```yaml
+# ~/.omp/agent/config.yml (user level)
+task:
+  runtimes:
+    agy:
+      type: acp
+      defaultModel: gemini-3-pro     # must match agy's advertised model option
+      options:
+        command: agy
+        args: ["acp"]                # default agent; do NOT use --agent bridge
+        startupTimeoutMs: 30000
+        permissionPolicy: reject     # headless-safe; auto-allow-read for interactive
+        agentControl:
+          enabled: true
+          serverName: omp-agent-control
+          toolPrefix: "omp_agent_"
+  agentRuntimeOverrides:
+    remote-worker:
+      runtime: agy
+      model: gemini-3-pro
+```
+
+`agy acp` is spawned as an argv array (never a shell), with OMP/PI internal
+environment variables stripped. Antigravity owns authentication, its prompt,
+tool loop, model routing, and history. OMP never reads or injects Antigravity
+tokens.
+
+Notes:
+
+- `options.agentControl.command` defaults to the running Bun/Node binary, else
+  `bun` on `PATH`. A compiled OMP binary whose `process.execPath` is `omp` needs
+  `bun`/`node` available, or an explicit `agentControl.command`.
+- `permissionPolicy: reject` (default) answers ACP permission requests with
+  `reject_once`, or `{outcome:"cancelled"}` when no reject option exists.
+  `auto-allow-read` allows only `read`/`search`/`think`. `prompt-parent` is
+  accepted but currently fail-closed (interactive bridging is deferred).
+- If the remote agent exposes no `category: "model"` config option, leave
+  `defaultModel`/`runtimeModel` unset, or set `options.legacySetModel: true` for
+  pre-`configOptions` peers. An explicit unsupported selector fails the spawn
+  with the advertised list.
+
+## Runtime behavior
+
+- **Process/session:** one ACP child process per task, own process group on
+  POSIX, bounded stderr ring buffer, startup timeout across spawn/initialize/
+  session/new/mode/model.
+- **Initialize:** protocol v1; `clientCapabilities.fs.readTextFile` and
+  `writeTextFile` false; `terminal` false; `clientInfo: {name:"oh-my-pi"}`.
+- **Session:** `session/new` with the effective `cwd` and exactly one MCP
+  server: the agent-control gateway. `agentControl.enabled: false` passes
+  `mcpServers: []`. No OMP MCP servers are forwarded.
+- **Prompt:** `session/prompt` receives exactly one text block equal to the
+  caller's task text (batch context arrives as plain caller text from core).
+  Nothing is wrapped in an OMP system/subagent prompt.
+- **Progress:** `session/update` maps to `host.emit` (`text`, `thinking`,
+  `tool_start/update/end`, `stage`, `usage`, `model`, `status`).
+- **Result/usage:** ACP stop reasons map to `completed`/`cancelled`/`failed`.
+  `PromptResponse.usage` and USD `usage_update` cost are reported verbatim; no
+  OMP pricing is applied to an opaque remote model.
+- **Cancel:** cooperative `session/cancel`, a bounded grace window, then
+  process-group `SIGTERM`/`SIGKILL`. A peer crash is a failed turn; the prompt is
+  never replayed or auto-restarted.
+- **OMP → external:** `deliverMessage` sends the body verbatim as the next
+  `session/prompt`. Idle messages run immediately; `aside`/`followUp` while busy
+  queue; `steer` cancels the active prompt and continues the same turn with the
+  new text so core's turn result stays authoritative.
+
+## Agent-control gateway (external → OMP)
+
+The gateway is a stdio MCP server listed in `session/new.mcpServers`. It connects
+to a per-handle, loopback-only, token-authenticated bridge inside OMP, which
+forwards to core's scoped `TaskRuntimeAgentControl`.
+
+- Core owns authorization: task-tree scope, parent/child visibility, depth, cycle
+  detection (`external → OMP → external` is rejected), and audit.
+- The adaptor owns transport, names, prefix, and JSON schemas. It exposes only
+  operations present in `grant().operations`, and re-checks the grant on every
+  call. Hiding or renaming a tool is never authorization.
+- Tools map 1:1 to the six semantic operations: `list`, `task`, `send`, `wait`,
+  `cancel`, `status`. No coding tools (`read`/`write`/`edit`/`bash`/`grep`/…)
+  exist anywhere in the gateway.
+- Names are configurable via `agentControl.toolPrefix` and
+  `agentControl.tools.{list,task,send,wait,cancel,status}`.
+- Without a bridge (host API absent, wrong token, unreachable socket) the gateway
+  advertises no tools and fails every call closed.
+
+## Development
 
 ```bash
-nix develop          # bun, node 24, tsc, git
-bun install          # dev-only TypeScript types
-bun run typecheck    # tsc --noEmit (contract.ts today)
+nix develop                        # Bun, Node 24, TypeScript, git
+bun install                        # dev-only typecheck types
+OMP_CORE=/path/to/oh-my-pi bun run link:core
+bun run check                      # tsc --noEmit + fake-ACP tests
 ```
 
-The shell does not hardcode a personal core path. For side-by-side API comparison with a
-local OMP checkout, export `OMP_CORE=/path/to/omp` (read-only); the shell prints it when
-set. No build step is needed for a Bun-loaded OMP extension.
+`link:core` symlinks only `node_modules/@oh-my-pi/pi-coding-agent` to
+`$OMP_CORE/packages/coding-agent`; it does not modify the core checkout. The
+extension itself never imports core at runtime.
 
-## Planned thin-ACP invariants (to be enforced by tests, not yet implemented)
+### Tests
 
-- `initialize`: protocol v1, `clientCapabilities.fs` read/write disabled, `terminal: false`.
-- `session/new`: `mcpServers` empty, **or exactly one** narrow agent-control gateway entry;
-  never OMP coding tools, skills, rules, context files, `AGENTS.md`, or history.
-- `session/prompt`: exactly one text block equal to the caller's task assignment.
-- Remote model: opaque selector; unsupported values fail loudly with the advertised list.
-- Cancellation: `session/cancel`, bounded grace, then process-group `SIGTERM`/`SIGKILL`.
-- Agent gateway: only `list/task/send/wait/cancel/status`; task-tree scoping with
-  depth/cycle guards; fail closed when the core host API is unavailable.
-- No auto-restart or prompt replay after EOF/crash.
+All tests use a deterministic fake ACP peer and a fake scoped control plane; no
+network, no `agy` login, no real model call.
 
-## What is intentionally absent
+- `test/runtime.test.ts`: exact initialize/session-new/model/prompt wire; empty
+  MCP list when the gateway is disabled; model fail-loud (unsupported and no
+  selector); cooperative cancel with exactly one terminal response; unresponsive
+  cancel escalation with no replay; peer crash with no restart; idle follow-up;
+  queued aside drain preserving the initial result; cancel-and-prompt steer;
+  preflight failures; live gateway ↔ host wiring.
+- `test/gateway.test.ts`: granted-operation exposure, restricted grant not
+  widened, configurable prefix/names, no coding tools, list/task/send/wait/
+  cancel/status mapping, cycle/depth errors surfaced from core, malformed args,
+  missing host and invalid token fail closed.
+- `test/registration.test.ts`: extension registers `acp` as `kind: "external"`
+  with thin capabilities; old cores fail loudly.
+- `test/manifest.test.ts`: `omp.extensions` points at the existing entry module.
 
-- No `registerTaskRuntime` adapter, ACP client, runtime handle, or gateway code committed.
-- No `agy` profile example committed (its schema depends on the frozen profile shape).
-- No tests committed; see `test/README.md` for the harness shape.
-- No marketplace publication, no remote, and no changes to OMP core.
+Core registry integration (real core `TaskRuntimeRegistry` at the pinned commit):
+
+```
+$ OMP_CORE=/path/to/oh-my-pi bun run verify:core
+{"ids":["omp","acp"],"id":"acp","kind":"external","label":"ACP (thin external)","promptOwnership":"remote","modelSelection":"runtime-selector"}
+```
+
+Verified locally:
+
+```
+$ OMP_CORE=/path/to/oh-my-pi bun run link:core
+Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
+
+$ bun run check
+$ tsc --noEmit
+23 pass
+0 fail
+119 expect() calls
+Ran 23 tests across 4 files.
+```
+
+The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`
+→ `nix-shell`). `flake.lock` pins nixpkgs.
+
+## Known gaps
+
+- **Live `agy acp` interoperability is not claimed.** The ACP wire is covered by
+  the fake peer, and the `agy` profile is a documented example. Whether a given
+  `agy acp` build accepts a stdio MCP server in `session/new` and advertises a
+  `category: "model"` config option must be verified against that build.
+- The external→OMP gateway requires the remote peer to actually spawn the
+  advertised stdio MCP server. A peer that ignores `mcpServers` still gets the
+  thin coding plane, but no agent-control gateway. An OS sandbox that isolates
+  loopback also blocks the gateway; it fails closed.
+- Interactive permission/approval UI is deferred; policies are fail-closed.
+- External isolation, plan mode, native revival, and structured `yield` output
+  are unsupported by core for external runtimes in this version.
+- `park()`/cold revival is not implemented; capabilities declare `resume: "none"`.
+- No A2A support (out of scope by design).
+- No remote is configured in this checkout; nothing was pushed or published.
 
 ## License
 
-MIT (repository license file to be added with the implementation).
+MIT. See `LICENSE`.

@@ -1,40 +1,34 @@
-# Test harness shape (planned)
+# Test harness
 
-No tests are committed while the core contract is unfrozen. This file records the
-harness this repository will use so review can start before implementation.
-
-## Files
+All tests are deterministic and offline. No real `agy` login, network, or model
+call is used.
 
 | Path | Purpose |
 | --- | --- |
-| `test/fake-acp-peer.ts` | Bun child process implementing ACP v1 over NDJSON stdin/stdout. Records every inbound message to a JSONL file and supports model-list, hang-on-prompt, ignore-cancel, and crash knobs via env. |
-| `test/runtime.test.ts` | Drives the adapter against the fake peer. |
-| `test/gateway.test.ts` | In-process MCP server tests for the agent-control gateway. |
-| `test/guard.test.ts` | Pure depth/cycle/scoping guard matrix. |
+| `test/fake-acp-peer.ts` | Bun child implementing ACP v1 over NDJSON. Records inbound/outbound JSONL (`{direction,message,at}`) and supports model-list, no-model, hang, crash, ignore-cancel, and delay knobs. |
+| `test/helpers.ts` | Temp dirs, record readers, `waitFor`, fake scoped `TaskRuntimeAgentControl`, test host, profile options, spawn helper. |
+| `test/runtime.test.ts` | Runtime wire/thinness/model/cancel/follow-up/steer/crash/preflight/gateway-wiring. |
+| `test/gateway.test.ts` | MCP gateway over real stdio + real loopback bridge: grant filtering, names/prefix, six-operation mapping, cycle/depth errors, fail-closed. |
+| `test/registration.test.ts` | Extension factory registration and old-core failure. |
+| `test/manifest.test.ts` | `omp.extensions` manifest points at the existing entry module. |
 
-## Wire assertions (runtime)
+Assertions include:
 
-1. `initialize` has `protocolVersion: 1`, `clientCapabilities.fs.readTextFile === false`,
-   `clientCapabilities.fs.writeTextFile === false`, `clientCapabilities.terminal === false`.
-2. `session/new` has `mcpServers: []` with the gateway disabled, or exactly one
-   `omp-agent-control` stdio entry with the gateway enabled — no OMP MCP servers.
-3. `session/set_config_option` selects the advertised `category: "model"` option.
-4. `session/prompt` is exactly `[{ type: "text", text: <assignment> }]`; no OMP system
-   prompt, tools, skills, rules, context files, or history.
-5. Unsupported model → spawn fails and lists the peer's advertised values/names.
-6. Abort → `session/cancel` observed; unresponsive peer → `SIGTERM` then `SIGKILL`.
+- `initialize` has protocol v1, fs read/write disabled, `terminal: false`.
+- `session/new` has `cwd` and exactly one stdio MCP server (the gateway) unless
+  explicitly disabled.
+- `session/set_config_option` selects the advertised `category: "model"` option.
+- `session/prompt` is exactly `[{type:"text",text:<assignment>}]`.
+- Unsupported/absent model selectors fail loudly.
+- Cooperative cancel produces exactly one terminal response; an unresponsive
+  peer is terminated; prompts are never replayed or auto-restarted.
+- A queued `aside` runs after the initial turn without corrupting its result.
+- The gateway exposes only operations in `grant().operations`, no OMP coding
+  tools, and fails closed without a bridge/token.
 
-## Gateway assertions
+Run:
 
-- `tools/list` contains exactly `list`, `task`, `send`, `wait`, `cancel`, `status`.
-- No OMP coding tools are exposed.
-- Without a core host, every tool call returns an error (fail closed).
-- `task` rejects when `depth + 1 > maxDepth` or the target is already in the ancestry.
-- `list`/`status`/`send`/`wait`/`cancel` only see the caller's task tree.
-- `cancel` refuses to cancel the gateway owner itself.
-
-## Constraints
-
-- No network and no real `agy` login in tests.
-- Every test gets a temporary `cwd` and a temporary record directory.
-- Timeouts must be bounded; a hung fake peer is killed in teardown.
+```bash
+OMP_CORE=/path/to/oh-my-pi bun run link:core
+bun run check
+```

@@ -1,0 +1,34 @@
+# Example `agy` profile for the thin ACP runtime.
+#
+# Place under the USER-level config (e.g. ~/.omp/agent/config.yml). Core rejects
+# a project layer that defines executable task.runtimes.
+task:
+  runtimes:
+    agy:
+      type: acp
+      # Opaque remote selector; must match a configOption advertised by agy with
+      # category "model" (or id "model"). Remove if agy uses its own default.
+      defaultModel: gemini-3-pro
+      options:
+        command: agy
+        # Thin ACP mode: the default Antigravity agent, not a custom/bridge agent.
+        args: ["acp"]
+        startupTimeoutMs: 30000
+        # Headless-safe default. Use "auto-allow-read" only for interactive use.
+        permissionPolicy: reject
+        # Never forward OMP/PI internals to the remote agent.
+        inheritEnv: true
+        agentControl:
+          enabled: true
+          serverName: omp-agent-control
+          toolPrefix: "omp_agent_"
+          # Defaults to the running Bun/Node binary, else `bun` on PATH.
+          # Set explicitly for a compiled OMP install without bun on PATH:
+          # command: bun
+          # args: ["/absolute/path/to/omp-acp-task-runtime/src/gateway/entry.ts"]
+
+  # Route existing agent names to the profile (optional).
+  agentRuntimeOverrides:
+    remote-worker:
+      runtime: agy
+      model: gemini-3-pro

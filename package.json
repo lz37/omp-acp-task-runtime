@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Reference OMP extension: a thin ACP external task runtime plus an agy profile and a narrow agent-control MCP gateway.",
+  "description": "Reference OMP extension: a thin ACP external task runtime with an agy profile and an agent-control MCP gateway.",
   "license": "MIT",
   "omp": {
     "extensions": [
@@ -13,7 +13,9 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck"
+    "check": "bun run typecheck && bun test",
+    "link:core": "bun run scripts/link-core.ts",
+    "verify:core": "bun run scripts/verify-core.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
@@ -21,6 +23,6 @@
   },
   "engines": {
     "bun": ">=1.2.0",
-    "node": ">=22.6.0"
+    "node": ">=22.18.0"
   }
 }

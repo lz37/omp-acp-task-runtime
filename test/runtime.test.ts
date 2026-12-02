@@ -186,9 +186,12 @@ describe("thin ACP runtime", () => {
 		expect(requests(records, "session/prompt")).toHaveLength(0);
 	});
 
-	it("rejects legacy model selection before spawn because it cannot confirm the model", async () => {
+	it("rejects legacy model selection before any empty or ambiguous ack can be trusted", async () => {
 		const dir = testDir();
 		const record = recordPath(dir);
+		// A peer can answer `session/set_model` with `{}` while staying on its
+		// default; v1 refuses the path outright, so no ack is ever trusted and no
+		// prompt can run on an unconfirmed model.
 		await expect(
 			spawnTestHandle({
 				cwd: dir,

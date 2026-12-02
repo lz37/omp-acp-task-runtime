@@ -5,6 +5,7 @@ import type {
 	TaskRuntimeAgentCancelRequest,
 	TaskRuntimeAgentControl,
 	TaskRuntimeAgentSendRequest,
+	TaskRuntimeAgentWaitRequest,
 	TaskRuntimeControlOperation,
 	TaskRuntime,
 	TaskRuntimeEvent,
@@ -95,6 +96,7 @@ export interface FakeControlOptions {
 	readonly operations?: readonly TaskRuntimeControlOperation[];
 	readonly onTask?: (request: { readonly agent: string; readonly task: string }) => Promise<void> | void;
 	readonly onSend?: (request: TaskRuntimeAgentSendRequest) => Promise<void> | void;
+	readonly onWait?: (request: TaskRuntimeAgentWaitRequest) => Promise<void> | void;
 	readonly onCancel?: (request: TaskRuntimeAgentCancelRequest) => Promise<void> | void;
 }
 
@@ -121,7 +123,10 @@ export function fakeControl(options: FakeControlOptions = {}): TaskRuntimeAgentC
 			if (request.agentId === "outside") throw new Error("outside this external runtime's task tree");
 			return { outcome: "injected" as const };
 		},
-		wait: async () => ({ timedOut: true }),
+		wait: async request => {
+			await options.onWait?.(request ?? {});
+			return { timedOut: true };
+		},
 		cancel: async request => {
 			await options.onCancel?.(request);
 			return { status: "cancelled", message: `cancelled ${request.agentId}` };

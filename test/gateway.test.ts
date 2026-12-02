@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawn } from "node:child_process";
 import { RpcConnection } from "../src/acp/transport.ts";
-import type { TaskRuntimeAgentControl } from "../src/core.ts";
+import type { TaskRuntimeAgentControl, TaskRuntimeAgentWaitRequest } from "../src/core.ts";
 import { startAgentControlBridge, type AgentControlBridge } from "../src/gateway/bridge.ts";
 import { asRecord } from "../src/guards.ts";
 import { BUN, fakeControl, GATEWAY_PATH } from "./helpers.ts";
@@ -204,6 +204,35 @@ describe("agent-control MCP gateway", () => {
 
 		expect(sends).toEqual([{ agentId: "Remote", message: "hello" }]);
 		expect(cancels).toEqual([{ agentId: "Child" }]);
+	});
+
+	it("waits only on the caller's mailbox and never forwards a wait agent id", async () => {
+		const waits: TaskRuntimeAgentWaitRequest[] = [];
+		const control = fakeControl({
+			onWait: request => {
+				waits.push(request);
+			},
+		});
+		const bridge = await startBridge(control);
+		const expected = names();
+		const gateway = spawnGateway(
+			gatewayEnv(bridge, { OMP_AGENT_GATEWAY_TOOL_NAMES: JSON.stringify(expected) }),
+		);
+		await initialize(gateway.rpc);
+
+		const listed = asRecord(await gateway.rpc.request("tools/list", {}));
+		const tools = Array.isArray(listed?.tools) ? listed.tools : [];
+		const waitTool = tools.map(tool => asRecord(tool)).find(tool => tool?.name === expected.wait);
+		const schema = asRecord(waitTool?.inputSchema);
+		const properties = asRecord(schema?.properties);
+		expect(Object.keys(properties ?? {}).sort()).toEqual(["from", "timeoutMs"]);
+
+		const result = await gateway.rpc.request("tools/call", {
+			name: expected.wait,
+			arguments: { agentId: "Sibling", from: "Main", timeoutMs: 5 },
+		});
+		expect(callText(result).text).toContain("timedOut");
+		expect(waits).toEqual([{ from: "Main", timeoutMs: 5 }]);
 	});
 
 	it("does not widen a restricted grant", async () => {

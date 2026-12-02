@@ -64,13 +64,13 @@ export function parseGatewayArguments(operation: ControlOperation, args: unknown
 			return { operation: "send", request: { agentId, message } };
 		}
 		case "wait": {
-			const agentId = optionalStringField(object, "agentId", "arguments");
+			// Core reads only the caller's own mailbox; naming another agent is
+			// rejected, so the gateway never offers or forwards an agent id.
 			const from = optionalStringField(object, "from", "arguments");
 			const timeoutMs = optionalNonNegativeIntField(object, "timeoutMs", "arguments");
 			return {
 				operation: "wait",
 				request: {
-					...(agentId === undefined ? {} : { agentId }),
 					...(from === undefined ? {} : { from }),
 					...(timeoutMs === undefined ? {} : { timeoutMs }),
 				},
@@ -114,7 +114,6 @@ const SCHEMAS: Record<ControlOperation, Readonly<Record<string, unknown>>> = {
 	wait: {
 		type: "object",
 		properties: {
-			agentId: { ...STRING, description: "Agent to wait for; defaults to the caller." },
 			from: { ...STRING, description: "Only accept a message from this agent id." },
 			timeoutMs: { type: "integer", minimum: 0, maximum: 300000 },
 		},
@@ -140,7 +139,7 @@ const DESCRIPTIONS: Record<ControlOperation, string> = {
 	list: "List OMP agents in the caller's authorized task tree.",
 	task: "Spawn a native OMP agent in the caller's task tree (core applies depth and cycle guards).",
 	send: "Message an OMP agent in the caller's task tree through OMP's IRC bus.",
-	wait: "Wait for a scoped OMP message with a bounded timeout.",
+	wait: "Wait on the caller's own mailbox for a scoped OMP message with a bounded timeout.",
 	cancel: "Cancel a scoped OMP descendant agent.",
 	status: "Report status for a scoped OMP agent.",
 };

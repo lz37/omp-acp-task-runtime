@@ -437,6 +437,10 @@ describe("thin ACP runtime", () => {
 		expect(result.outcome).toBe("completed");
 		expect(result.output).toBe("Hello from fake ACP.");
 		expect(result.usage).toMatchObject({ outputTokens: 5 });
+		// A queued aside keeps the handle busy at initial settlement: core sees
+		// `running`, not a genuine idle edge, so it never arms the idle reaper.
+		expect(spawned.handle.status).toBe("running");
+		expect(statusEdges(spawned.events)).toEqual(["running", "running"]);
 		await waitFor(() => requests(readRecords(record), "session/prompt").length === 2, 5_000, "aside prompt");
 		const prompts = requests(readRecords(record), "session/prompt");
 		expect(paramsOf(prompts[1]!).prompt).toEqual([{ type: "text", text: "Aside body" }]);

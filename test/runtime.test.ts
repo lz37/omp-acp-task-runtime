@@ -322,6 +322,52 @@ describe("thin ACP runtime", () => {
 		expect(readFileSync(artifact, "utf8")).toBe("Second answer.");
 	});
 
+	it("serializes two queued follow-ups until each prior artifact publishes", async () => {
+		const dir = testDir();
+		const record = recordPath(dir);
+		const artifact = join(dir, "Remote.md");
+		writeFileSync(artifact, "Initial answer.");
+		const spawned = await spawnTestHandle({
+			cwd: dir,
+			artifactsDir: dir,
+			profileOptions: acpProfileOptions(record, {
+				FAKE_ACP_PROMPT_TEXTS: "Initial answer.,First follow-up.,Second follow-up.",
+				FAKE_ACP_ARTIFACT_PATH: artifact,
+				FAKE_ACP_DELAY_MS: "200",
+			}),
+			runtimeModel: "gemini-3-flash",
+		});
+		cleanup.push(() => spawned.runtime.dispose?.());
+
+		const turn = spawned.handle.runTurn({
+			prompt: "Initial task",
+			turn: "initial",
+			signal: spawned.controller.signal,
+		});
+		await waitFor(() => requests(readRecords(record), "session/prompt").length === 1, 5_000, "initial prompt");
+		const deliver = spawned.handle.deliverMessage;
+		if (!deliver) throw new Error("deliverMessage is not implemented");
+		const firstDelivery = await deliver.call(spawned.handle, { from: "Main", body: "First follow-up" }, "followUp");
+		const secondDelivery = await deliver.call(
+			spawned.handle,
+			{ from: "Main", body: "Second follow-up" },
+			"followUp",
+		);
+		expect(firstDelivery.outcome).toBe("queued");
+		expect(secondDelivery.outcome).toBe("queued");
+
+		const first = await turn;
+		expect(first.output).toBe("Initial answer.");
+
+		await waitFor(
+			() => readFileSync(artifact, "utf8") === "Second follow-up.",
+			5_000,
+			"serialized follow-up artifact",
+		);
+		expect(readFileSync(artifact, "utf8")).toBe("Second follow-up.");
+		expect(requests(readRecords(record), "session/prompt")).toHaveLength(3);
+	});
+
 	it("cancels cooperatively with exactly one terminal response", async () => {
 		const dir = testDir();
 		const record = recordPath(dir);

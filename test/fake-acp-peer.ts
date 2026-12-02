@@ -13,7 +13,7 @@
  *   FAKE_ACP_IGNORE_CANCEL   "1" to ignore session/cancel
  */
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const recordPath = process.env.FAKE_ACP_RECORD;
@@ -24,6 +24,14 @@ const models = (process.env.FAKE_ACP_MODELS ?? "gemini-3-pro,gemini-3-flash")
 const defaultModel = process.env.FAKE_ACP_DEFAULT_MODEL ?? models[0] ?? "gemini-3-pro";
 const assistantText = process.env.FAKE_ACP_TEXT ?? "Hello from fake ACP.";
 const followupText = process.env.FAKE_ACP_FOLLOWUP_TEXT;
+// Comma-separated per-prompt answers; overrides TEXT/FOLLOWUP_TEXT when present.
+const promptTexts = (process.env.FAKE_ACP_PROMPT_TEXTS ?? "")
+	.split(",")
+	.map(value => value.trim())
+	.filter(Boolean);
+// When set, a prompt after the first fails if the artifact does not already
+// hold the previous prompt's answer (serialization assertion).
+const artifactPath = process.env.FAKE_ACP_ARTIFACT_PATH;
 const delayMs = Number.parseInt(process.env.FAKE_ACP_DELAY_MS ?? "0", 10) || 0;
 const mode = process.env.FAKE_ACP_MODE ?? "normal";
 const ignoreCancel = process.env.FAKE_ACP_IGNORE_CANCEL === "1";
@@ -108,9 +116,28 @@ function finishPrompt(): void {
 	});
 }
 
+function textForPrompt(count: number): string {
+	const exact = promptTexts[count - 1];
+	if (exact !== undefined) return exact;
+	if (count > 1 && followupText !== undefined) return followupText;
+	return assistantText;
+}
+
+/** True when the previous prompt's answer is already the published artifact. */
+function priorArtifactPublished(): boolean {
+	if (!artifactPath || promptCount <= 1) return true;
+	const expected = promptTexts[promptCount - 2];
+	if (expected === undefined) return true;
+	try {
+		return readFileSync(artifactPath, "utf8") === expected;
+	} catch {
+		return false;
+	}
+}
+
 function streamPromptUpdates(): void {
 	notifySession({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Considering the task" } });
-	const text = promptCount > 1 && followupText !== undefined ? followupText : assistantText;
+	const text = textForPrompt(promptCount);
 	const split = Math.ceil(text.length / 2);
 	notifySession({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: text.slice(0, split) } });
 	notifySession({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: text.slice(split) } });
@@ -157,6 +184,11 @@ async function handlePrompt(id: string | number): Promise<void> {
 		return;
 	}
 	activePrompt = { id, cancelled: false };
+	if (!priorArtifactPublished()) {
+		activePrompt = undefined;
+		sendError(id, -32000, `prompt ${promptCount} started before the prior artifact was published`);
+		return;
+	}
 	if (mode === "hang") return;
 	streamPromptUpdates();
 	if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));

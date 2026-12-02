@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { rename, rm, writeFile } from "node:fs/promises";
+import { rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AcpClient, toUsageReport } from "./acp/client.ts";
 import type { McpServer, PromptResponse } from "./acp/protocol.ts";
@@ -36,6 +36,9 @@ import { isCommandAvailable, parseAcpProfile, type AcpProfile } from "./profile.
 const DEFAULT_RUNTIME_ID = "acp";
 const DEFAULT_CLIENT_VERSION = "0.1.0";
 const MAX_TEXT_BUFFER_BYTES = 2 * 1024 * 1024;
+/** Bound on waiting for core's one-time initial artifact before a follow-up replaces it. */
+const INITIAL_ARTIFACT_WAIT_MS = 2_000;
+const ARTIFACT_POLL_MS = 25;
 
 /** Capabilities of the thin ACP runtime. Every external flag is explicit. */
 export const ACP_TASK_RUNTIME_CAPABILITIES: TaskRuntimeCapabilities = Object.freeze({
@@ -136,6 +139,8 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 	#toolTitles = new Map<string, string>();
 	#usage: TaskRuntimeUsageReport | undefined;
 	#resolvedModel: TaskRuntimeResolvedModel | undefined;
+	#initialOutput: string | undefined;
+	#initialArtifactSettled = false;
 	#contextTokens: number | undefined;
 	#contextWindow: number | undefined;
 	#costUsd: number | undefined;
@@ -343,14 +348,21 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 			}
 		} finally {
 			signal.removeEventListener("abort", onAbort);
-			this.#running = false;
+			// `#running` stays true through result/artifact publication so a queued
+			// turn cannot start until the prior turn fully settles.
 			this.#promptDone = true;
 			this.#steerRequested = false;
 			this.#settleStatus(outcome);
 		}
 
 		const result = this.#result(outcome, this.#textBuffer, error, stopReason, startedAt);
-		if (publishResult && outcome === "completed") await this.#publishFollowUpResult(result.output);
+		if (!publishResult && outcome === "completed") this.#initialOutput = result.output;
+		try {
+			if (publishResult && outcome === "completed") await this.#publishFollowUpResult(result.output);
+		} finally {
+			this.#running = false;
+			if (outcome === "completed") this.#scheduleDrain();
+		}
 		return result;
 	}
 
@@ -364,6 +376,7 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 		const artifactsDir = this.#host.artifactsDir;
 		if (!artifactsDir || output.trim().length === 0) return;
 		const path = join(artifactsDir, `${this.#host.agentId}.md`);
+		await this.#awaitInitialArtifact(path);
 		const temp = `${path}.tmp-${randomUUID()}`;
 		try {
 			await writeFile(temp, output, "utf8");
@@ -371,6 +384,35 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 		} catch {
 			await rm(temp, { force: true }).catch(() => {});
 		}
+	}
+
+	/**
+	 * Core writes the initial turn's artifact once, after settlement; a parked
+	 * follow-up can otherwise finish and publish here first, only to be
+	 * overwritten by that initial answer. Wait (bounded) for core's one-time file
+	 * to land before the first follow-up replacement.
+	 */
+	async #awaitInitialArtifact(path: string): Promise<void> {
+		if (this.#initialArtifactSettled) return;
+		const initial = this.#initialOutput;
+		if (initial === undefined || initial.trim().length === 0) {
+			this.#initialArtifactSettled = true;
+			return;
+		}
+		const deadline = Date.now() + INITIAL_ARTIFACT_WAIT_MS;
+		while (Date.now() < deadline) {
+			try {
+				await stat(path);
+				this.#initialArtifactSettled = true;
+				return;
+			} catch {
+				// Core has not published the initial artifact yet.
+			}
+			const { promise, resolve } = Promise.withResolvers<void>();
+			setTimeout(resolve, ARTIFACT_POLL_MS);
+			await promise;
+		}
+		this.#initialArtifactSettled = true;
 	}
 
 	/**
@@ -396,9 +438,9 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 				this.#status = "idle";
 				this.#host.emit({ type: "status", status: "idle" });
 			}
-			// Defer: the new turn resets per-turn buffers/usage, and this turn's
-			// result must be computed from the current state first.
-			queueMicrotask(() => this.#scheduleDrain());
+			// The next prompt starts from #execute's post-publication tail, never
+			// from here: a queued turn must not begin before this turn's result and
+			// artifact have settled.
 			return;
 		}
 		const terminal = outcome === "cancelled" ? "cancelled" : "failed";

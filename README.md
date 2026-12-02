@@ -164,6 +164,10 @@ Notes:
   OMP pricing is applied to an opaque remote model. Every completed
   adaptor-owned follow-up replaces the agent artifact (`<id>.md`) with that
   turn's final answer, so the artifact does not keep only the first answer.
+  Queued follow-ups start only after the prior turn's result and artifact
+  publication settle; the first follow-up waits briefly for core's one-time
+  initial artifact before replacing it, so a parked follow-up cannot be
+  overwritten by the initial answer.
 - **Cancel:** cooperative `session/cancel`, a bounded grace window, then
   process-group `SIGTERM`/`SIGKILL`. A peer crash is a failed turn; the prompt is
   never replayed or auto-restarted.
@@ -238,9 +242,10 @@ network, no `agy` login, no real model call.
   unresponsive cancel escalation with no replay; peer crash with no restart;
   idle follow-up; idle-TTL suspension during a follow-up with re-arm only on
   idle; terminal edge for a failed follow-up; follow-up artifact updated with
-  the latest answer; queued aside drain preserving the initial result;
-  cancel-and-prompt steer; preflight failures; idempotent runtime/handle
-  dispose; live gateway ↔ host wiring.
+  the latest answer; two queued follow-ups serialized so each next prompt starts
+  only after the prior artifact publishes; queued aside drain preserving the
+  initial result; cancel-and-prompt steer; preflight failures; idempotent
+  runtime/handle dispose; live gateway ↔ host wiring.
 - `test/gateway.test.ts`: granted-operation exposure, restricted grant not
   widened, configurable prefix/names, no coding tools, list/task/send/wait/
   cancel/status mapping, optional `send.mode` and `cancel.reason` forwarded with
@@ -279,10 +284,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-43 pass
+44 pass
 0 fail
-206 expect() calls
-Ran 43 tests across 7 files.
+211 expect() calls
+Ran 44 tests across 7 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

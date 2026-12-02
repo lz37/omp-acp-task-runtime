@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `527ceed69fe8f2e321ba1dd8f5db6a8b9912e79b` |
+| Commit | `4641d16010cebd40c68d3672460f2095e180eeef` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
@@ -185,6 +185,11 @@ forwards to core's scoped `TaskRuntimeAgentControl`.
 
 - Core owns authorization: task-tree scope, parent/child visibility, depth, cycle
   detection (`external → OMP → external` is rejected), and audit.
+- **v1 is same-session.** Every ref in the granted tree carries the owning
+  top-level session key. A control plane whose scope root belongs to another
+  session is closed: `grant().operations` is empty, the gateway advertises no
+  tools, and every control call fails closed. Cross-session external-agent
+  visibility/mesh is out of scope rather than partially implemented.
 - The adaptor owns transport, names, prefix, and JSON schemas. It exposes only
   operations present in `grant().operations`, and re-checks the grant on every
   call. Hiding or renaming a tool is never authorization.
@@ -276,6 +281,10 @@ The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.na
 
 ## Known gaps
 
+- **v1 scope is same-session.** Cross-session external-agent control and
+  visibility fail closed (no granted operations); worker-homed external tasks
+  are rejected before launch, and speculative external launch, cold revival,
+  full Hub focus parity, A2A, and permission UI are out of scope.
 - **Live `agy acp` interoperability is not claimed.** The ACP wire is covered by
   the fake peer, and the `agy` profile is a documented example. Whether a given
   `agy acp` build accepts a stdio MCP server in `session/new` and advertises a

@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `61798b75403fb6f8d980455deb9fc8979e73d716` |
+| Commit | `b8b03f59c0638ea8c31c3bdfea652c41e3eab07b` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
@@ -30,10 +30,15 @@ silently falls back to the native `"omp"` runtime.
 Task-runtime registration is session-owned in core: each session sees only the
 runtimes its own extensions registered. This extension registers `acp` once
 during load, keeps its live handles in the runtime instance, and uses no
-process-global registry. Suspending/unloading the extension removes it from the
-session's selectable set; session teardown calls the runtime's `dispose()`,
-which closes live ACP handles. A different extension cannot replace the `acp`
-id in the same session — the second registration fails.
+process-global registry. Core schedules disposal: suspending the extension
+removes it from the selectable set but retains the instance for resume and
+teardown, explicitly unloading it disposes that instance immediately, and
+session teardown disposes every remaining session-owned runtime exactly once. A
+runtime supplied by a caller that preloaded the extensions stays caller-owned.
+This runtime's `dispose()` is idempotent and closes every live ACP handle, so
+resume/unload/teardown paths cannot double-release it. A different extension
+cannot replace the `acp` id in the same session — the second registration
+fails.
 
 `src/core.ts` is a **type-only re-export layer** for the real core contract
 (`@oh-my-pi/pi-coding-agent/task/runtime/types`). It is erased at runtime, so

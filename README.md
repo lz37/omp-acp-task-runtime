@@ -124,7 +124,10 @@ Notes:
   caller's task text (batch context arrives as plain caller text from core).
   Nothing is wrapped in an OMP system/subagent prompt.
 - **Progress:** `session/update` maps to `host.emit` (`text`, `thinking`,
-  `tool_start/update/end`, `stage`, `usage`, `model`, `status`).
+  `tool_start/update/end`, `stage`, `usage`, `model`, `status`). Later
+  `config_option_update` model progress is matched by the exact model config
+  option id selected at startup, never by category, so a decoy model option
+  cannot change the reported resolved model.
 - **Result/usage:** ACP stop reasons map to `completed`/`cancelled`/`failed`.
   `PromptResponse.usage` and USD `usage_update` cost are reported verbatim; no
   OMP pricing is applied to an opaque remote model.
@@ -190,7 +193,9 @@ network, no `agy` login, no real model call.
   MCP list when the gateway is disabled; model fail-loud (unsupported, no
   selector, and `set_config_option` confirmation that is missing, mismatched,
   or reports the requested value under a different option id — with no prompt
-  sent); cooperative cancel with exactly one terminal response;
+  sent); later `config_option_update` progress matched by the selected model
+  option id (a decoy update is ignored); cooperative cancel with exactly one
+  terminal response;
   unresponsive cancel escalation with no replay; peer crash with no restart;
   idle follow-up; idle-TTL suspension during a follow-up with re-arm only on
   idle; terminal edge for a failed follow-up; queued aside drain preserving the
@@ -221,10 +226,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-29 pass
+30 pass
 0 fail
-157 expect() calls
-Ran 29 tests across 4 files.
+160 expect() calls
+Ran 30 tests across 4 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

@@ -97,6 +97,8 @@ export class AcpClient {
 	#active: ActivePrompt | undefined;
 	#closed = false;
 	#resolvedModel: ResolvedRemoteModel | undefined;
+	/** Exact config option id selected for the model, reused for later progress updates. */
+	#modelConfigId: string | undefined;
 
 	private constructor(process: AcpProcess, profile: AcpProfile, clientVersion: string) {
 		this.#process = process;
@@ -182,6 +184,11 @@ export class AcpClient {
 
 	get resolvedModel(): ResolvedRemoteModel | undefined {
 		return this.#resolvedModel;
+	}
+
+	/** Exact config option id used for model selection (`undefined` when none was selected). */
+	get modelConfigId(): string | undefined {
+		return this.#modelConfigId;
 	}
 
 	get process(): AcpProcess {
@@ -406,6 +413,7 @@ export class AcpClient {
 			if (option?.type === "select") {
 				const current = option.currentValue;
 				const display = option.options.find(candidate => candidate.value === current)?.name ?? current;
+				this.#modelConfigId = option.id;
 				this.#resolvedModel = { display, identity: `acp:${this.#profile.profileId}/${current}` };
 			}
 			return;
@@ -506,6 +514,7 @@ export class AcpClient {
 			);
 		}
 		this.#session = { ...session, configOptions: configOptions ?? [] };
+		this.#modelConfigId = option.id;
 		this.#resolvedModel = {
 			display: selected.name || selected.value,
 			identity: `acp:${this.#profile.profileId}/${selected.value}`,

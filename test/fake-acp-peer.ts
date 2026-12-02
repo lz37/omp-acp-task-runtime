@@ -32,6 +32,11 @@ const noModelOption = process.env.FAKE_ACP_NO_MODEL_OPTION === "1";
 // requested value on a different option id, leaving the sent id absent.
 const setConfigMode = process.env.FAKE_ACP_SET_CONFIG_MODE ?? "confirm";
 const crashPrompt = Number.parseInt(process.env.FAKE_ACP_CRASH_PROMPT ?? "0", 10) || 0;
+// "1" advertises a second `category: "model"` option with a different id, so
+// later updates cannot be matched by category alone.
+const decoyModelOption = process.env.FAKE_ACP_DECOY_MODEL_OPTION === "1";
+// "sequence" streams decoy -> real -> decoy config_option_update notifications.
+const configUpdate = process.env.FAKE_ACP_CONFIG_UPDATE ?? "none";
 const sessionId = process.env.FAKE_ACP_SESSION_ID ?? "fake-session-1";
 
 let currentModel = defaultModel;
@@ -67,6 +72,17 @@ function modelOption(): Record<string, unknown> {
 		name: "Model",
 		category: "model",
 		currentValue: currentModel,
+		options: models.map(value => ({ value, name: value })),
+	};
+}
+
+function decoyOption(): Record<string, unknown> {
+	return {
+		type: "select",
+		id: "model-alt",
+		name: "Model (alt)",
+		category: "model",
+		currentValue: "decoy-model",
 		options: models.map(value => ({ value, name: value })),
 	};
 }
@@ -120,6 +136,12 @@ function streamPromptUpdates(): void {
 		used: 1234,
 		cost: { amount: 0.02, currency: "USD" },
 	});
+	if (configUpdate === "sequence") {
+		notifySession({ sessionUpdate: "config_option_update", configOptions: [decoyOption()] });
+		currentModel = "gemini-3-live";
+		notifySession({ sessionUpdate: "config_option_update", configOptions: [modelOption()] });
+		notifySession({ sessionUpdate: "config_option_update", configOptions: [decoyOption()] });
+	}
 }
 
 async function handlePrompt(id: string | number): Promise<void> {
@@ -191,7 +213,7 @@ lines.on("line", line => {
 						{ id: "read-only", name: "Read only" },
 					],
 				},
-				configOptions: noModelOption ? [] : [modelOption()],
+				configOptions: noModelOption ? [] : decoyModelOption ? [modelOption(), decoyOption()] : [modelOption()],
 			});
 			return;
 		case "session/set_config_option": {
@@ -206,7 +228,9 @@ lines.on("line", line => {
 				return;
 			}
 			if (typeof value === "string" && setConfigMode === "confirm") currentModel = value;
-			sendResult(id, { configOptions: [modelOption()] });
+			sendResult(id, {
+				configOptions: decoyModelOption ? [modelOption(), decoyOption()] : [modelOption()],
+			});
 			return;
 		}
 		case "session/set_mode":

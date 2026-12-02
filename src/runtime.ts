@@ -551,11 +551,14 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 			case "config_option_update": {
 				const options = update.configOptions;
 				if (!Array.isArray(options)) return;
+				// Only the exact config option selected for the model may report
+				// progress; a same-category decoy must never be mistaken for it.
+				const modelConfigId = this.#client.modelConfigId;
+				if (modelConfigId === undefined) return;
 				for (const candidate of options) {
 					const option = asRecord(candidate);
-					if (!option) continue;
-					const isModel = option.category === "model" || option.id === "model";
-					if (!isModel || typeof option.currentValue !== "string") continue;
+					if (!option || option.id !== modelConfigId) continue;
+					if (typeof option.currentValue !== "string") continue;
 					const identity = `acp:${this.#profile.profileId}/${option.currentValue}`;
 					this.#resolvedModel = { display: option.currentValue, identity };
 					this.#host.emit({ type: "model", display: option.currentValue, identity });

@@ -233,6 +233,38 @@ describe("thin ACP runtime", () => {
 		expect(requests(records, "session/prompt")).toHaveLength(0);
 	});
 
+	it("reports config_option_update progress only for the selected model option id", async () => {
+		const dir = testDir();
+		const record = recordPath(dir);
+		const spawned = await spawnTestHandle({
+			cwd: dir,
+			profileOptions: acpProfileOptions(record, {
+				FAKE_ACP_DECOY_MODEL_OPTION: "1",
+				FAKE_ACP_CONFIG_UPDATE: "sequence",
+			}),
+			runtimeModel: "gemini-3-flash",
+		});
+		cleanup.push(() => spawned.runtime.dispose?.());
+
+		const result = await spawned.handle.runTurn({
+			prompt: "Report progress",
+			turn: "initial",
+			signal: spawned.controller.signal,
+		});
+		expect(result.outcome).toBe("completed");
+
+		const models = spawned.events
+			.filter((event): event is Extract<TaskRuntimeEvent, { type: "model" }> => event.type === "model")
+			.map(event => event.display);
+		// Initial selection, then only the real option's update: the decoy update
+		// before and after it must never be reported as the resolved model.
+		expect(models).toEqual(["gemini-3-flash", "gemini-3-live"]);
+		expect(spawned.handle.getResolvedModel?.()).toEqual({
+			display: "gemini-3-live",
+			identity: "acp:agy/gemini-3-live",
+		});
+	});
+
 	it("cancels cooperatively with exactly one terminal response", async () => {
 		const dir = testDir();
 		const record = recordPath(dir);

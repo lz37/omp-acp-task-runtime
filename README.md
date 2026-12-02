@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `62956c762b84a6928c5c851b7317746799f76866` |
+| Commit | `1e5b20b943bbf5f6160d2277221d54d5316f81ce` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
@@ -32,7 +32,10 @@ runtimes its own extensions registered. This extension registers `acp` once
 during load, keeps its live handles in the runtime instance, and uses no
 process-global registry. Core tracks a registration generation and lifetime:
 each spawn is bound to the generation it resolved, and suspending, replacing,
-or unloading the runtime aborts its lifetime so in-flight work stops. Core also
+or unloading the runtime aborts its lifetime so in-flight work stops. A
+registration happens inside core's extension-factory transaction: a failed
+factory restores the prior rows without aborting the previous runtime's
+lifetime, while a committed load aborts a replaced prior registration. Core also
 schedules disposal: suspending the extension removes it from the selectable set
 but retains the instance for resume and teardown, explicitly unloading it
 disposes that instance immediately, and session teardown disposes every

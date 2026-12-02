@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `bd4d4f8e6eb180cd13b39c0e8c8995a2b6b5bdd3` |
+| Commit | `87cdd5c72da6b6d8c121fb7c7935757cdf816a9d` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
@@ -157,7 +157,9 @@ forwards to core's scoped `TaskRuntimeAgentControl`.
   `cancel`, `status`. No coding tools (`read`/`write`/`edit`/`bash`/`grep`/…)
   exist anywhere in the gateway. `send` carries only `agentId`/`message` (OMP
   chooses `followUp`/`aside` from the target's state) and `cancel` carries only
-  `agentId`; removed fields are never forwarded to core.
+  `agentId`; removed fields are never forwarded to core. `wait` reads only the
+  caller's own mailbox and accepts senders scoped against the live task tree at
+  delivery; its schema exposes only `from`/`timeoutMs` and never an `agentId`.
 - Names are configurable via `agentControl.toolPrefix` and
   `agentControl.tools.{list,task,send,wait,cancel,status}`.
 - Without a bridge (host API absent, wrong token, unreachable socket) the gateway
@@ -193,7 +195,8 @@ network, no `agy` login, no real model call.
 - `test/gateway.test.ts`: granted-operation exposure, restricted grant not
   widened, configurable prefix/names, no coding tools, list/task/send/wait/
   cancel/status mapping, removed `send.mode`/`cancel.reason` fields not
-  forwarded, cycle/depth errors surfaced from core, malformed args, missing host
+  forwarded, caller-bound `wait` with no `agentId` in the schema or bridge
+  request, cycle/depth errors surfaced from core, malformed args, missing host
   and invalid token fail closed.
 - `test/registration.test.ts`: extension registers `acp` as `kind: "external"`
   with thin capabilities; old cores fail loudly.
@@ -214,10 +217,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-27 pass
+28 pass
 0 fail
-144 expect() calls
-Ran 27 tests across 4 files.
+149 expect() calls
+Ran 28 tests across 4 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

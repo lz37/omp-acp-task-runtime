@@ -338,6 +338,10 @@ describe("thin ACP runtime", () => {
 		if (!deliver) throw new Error("deliverMessage is not implemented");
 		const delivery = await deliver.call(spawned.handle, { from: "Main", body: "Follow-up body" }, "followUp");
 		expect(delivery.outcome).toBe("injected");
+		// The accepted delivery starts the follow-up synchronously: its running
+		// edge is newer than the receipt core is about to process.
+		expect(spawned.handle.status).toBe("running");
+		expect(statusEdges(spawned.events).at(-1)).toBe("running");
 		await waitFor(() => requests(readRecords(record), "session/prompt").length === 2, 5_000, "follow-up prompt");
 		const prompts = requests(readRecords(record), "session/prompt");
 		expect(paramsOf(prompts[1]!).prompt).toEqual([{ type: "text", text: "Follow-up body" }]);
@@ -383,7 +387,9 @@ describe("thin ACP runtime", () => {
 		const delivery = await deliver.call(spawned.handle, { from: "Main", body: "Follow-up body" }, "followUp");
 		expect(delivery.outcome).toBe("injected");
 		const edgesAtDelivery = statusEdges(spawned.events).length;
-		armed = false; // core's markBusy() after an accepted delivery
+		// The running edge emitted by the accepted delivery cleared the reaper;
+		// no receipt-driven markBusy is needed (core bumps statusVersion first).
+		expect(armed).toBe(false);
 		await waitFor(() => requests(readRecords(record), "session/prompt").length === 2, 5_000, "follow-up prompt");
 
 		// While the follow-up is busy there is no idle edge to re-arm the TTL.

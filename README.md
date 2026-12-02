@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `87cdd5c72da6b6d8c121fb7c7935757cdf816a9d` |
+| Commit | `2f689bf5a798bfc098a62933ea05b2be37afb708` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
@@ -138,10 +138,12 @@ Notes:
 - **Follow-up lifecycle:** every turn emits a `running` status edge. A completed
   quiescent turn emits `idle`, which lets core re-arm the idle TTL; a completed
   turn with queued work stays `running` and emits no `idle` edge, so core never
-  arms the idle reaper between turns. A terminal follow-up (`failed`/`cancelled`)
-  sets `handle.status` and publishes a final `stage` edge (the core status event
-  has no terminal value), so core re-reads the handle status and retires it
-  instead of waiting for the idle TTL.
+  arms the idle reaper between turns. An accepted idle delivery starts the next
+  turn synchronously, so its `running` edge precedes the delivery receipt and
+  core's receipt reconciliation sees a newer version. A terminal follow-up
+  (`failed`/`cancelled`) sets `handle.status` and publishes a final `stage` edge
+  (the core status event has no terminal value), so core re-reads the handle
+  status and retires it instead of waiting for the idle TTL.
 
 ## Agent-control gateway (external → OMP)
 
@@ -221,7 +223,7 @@ $ bun run check
 $ tsc --noEmit
 29 pass
 0 fail
-154 expect() calls
+157 expect() calls
 Ran 29 tests across 4 files.
 ```
 

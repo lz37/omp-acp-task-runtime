@@ -6,8 +6,10 @@
  * reported as a failure and the caller decides what to do.
  */
 
-import { createInterface, type Interface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+
+/** Maximum newline-delimited frame size accepted from a peer before closing. */
+export const MAX_RPC_FRAME_BYTES = 8 * 1024 * 1024;
 
 export type JsonRpcId = string | number | null;
 
@@ -32,6 +34,12 @@ export interface ErrorResponse {
 
 export type AnyResponse = { jsonrpc: "2.0"; id: JsonRpcId } & ({ result: unknown } | { error: ErrorResponse });
 
+function isErrorResponse(value: unknown): value is ErrorResponse {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const error = value as Record<string, unknown>;
+	return typeof error.code === "number" && typeof error.message === "string";
+}
+
 export type AnyMessage = AnyRequest | AnyNotification | AnyResponse;
 
 /** JSON-RPC error with a stable code. */
@@ -52,6 +60,10 @@ export class RpcError extends Error {
 
 	static invalidRequest(data?: unknown): RpcError {
 		return new RpcError(-32600, "Invalid request", data);
+	}
+
+	static frameTooLarge(maxBytes: number): RpcError {
+		return new RpcError(-32600, `ACP frame exceeded ${maxBytes} bytes`, { maxFrameBytes: maxBytes });
 	}
 
 	static methodNotFound(method: string): RpcError {
@@ -83,18 +95,22 @@ export class RpcConnection {
 	#notificationHandlers = new Map<string, NotificationHandler[]>();
 	#closed = Promise.withResolvers<undefined>();
 	#abort = new AbortController();
-	#lines: Interface;
-	#output: Writable;
+	readonly #input: Readable;
+	readonly #output: Writable;
+	#frameParts: string[] = [];
+	#frameBytes = 0;
 	#writeTail: Promise<void> = Promise.resolve();
 	#closeError: unknown;
 
 	constructor(input: Readable, output: Writable) {
+		this.#input = input;
 		this.#output = output;
-		this.#lines = createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY });
-		this.#lines.on("line", line => this.#handleLine(line));
-		this.#lines.on("close", () => this.close());
-		input.on("error", error => this.close(error));
-		output.on("error", error => this.close(error));
+		input.setEncoding("utf8");
+		input.on("data", this.#onData);
+		input.on("end", this.#onEnd);
+		input.on("close", this.#onEnd);
+		input.on("error", this.#onInputError);
+		output.on("error", this.#onOutputError);
 	}
 
 	/** Aborted when the transport closes. */
@@ -146,9 +162,54 @@ export class RpcConnection {
 		this.#abort.abort(error);
 		for (const pending of this.#pending.values()) pending.reject(error ?? new Error("ACP connection closed"));
 		this.#pending.clear();
-		this.#lines.close();
+		this.#frameParts.length = 0;
+		this.#frameBytes = 0;
+		this.#input.off("data", this.#onData);
+		this.#input.off("end", this.#onEnd);
+		this.#input.off("close", this.#onEnd);
+		this.#input.off("error", this.#onInputError);
+		this.#output.off("error", this.#onOutputError);
 		this.#closed.resolve(undefined);
 	}
+
+	/** Splits UTF-8 input on newlines while bounding the partial frame before parsing. */
+	#onData = (chunk: string | Buffer): void => {
+		if (this.#abort.signal.aborted) return;
+		const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+		let start = 0;
+		while (start < text.length) {
+			const newline = text.indexOf("\n", start);
+			if (newline === -1) {
+				this.#appendFrame(text.slice(start));
+				return;
+			}
+			if (!this.#appendFrame(text.slice(start, newline))) return;
+			const frame = this.#frameParts.join("");
+			this.#frameParts.length = 0;
+			this.#frameBytes = 0;
+			this.#handleLine(frame);
+			if (this.#abort.signal.aborted) return;
+			start = newline + 1;
+		}
+	};
+
+	#appendFrame(part: string): boolean {
+		if (part.length > 0) {
+			this.#frameParts.push(part);
+			this.#frameBytes += Buffer.byteLength(part, "utf8");
+			if (this.#frameBytes > MAX_RPC_FRAME_BYTES) {
+				this.close(RpcError.frameTooLarge(MAX_RPC_FRAME_BYTES));
+				return false;
+			}
+		}
+		return true;
+	}
+
+	#onEnd = (): void => this.close();
+
+	#onInputError = (error: Error): void => this.close(error);
+
+	#onOutputError = (error: Error): void => this.close(error);
 
 	#write(message: AnyMessage): Promise<void> {
 		const write = this.#writeTail.then(() => {
@@ -181,16 +242,33 @@ export class RpcConnection {
 			this.close(RpcError.invalidRequest({ line: trimmed.slice(0, 200) }));
 			return;
 		}
-		void this.#dispatch(parsed as AnyMessage);
+		void this.#dispatch(parsed as AnyMessage).catch(error => this.close(error));
 	}
 
 	async #dispatch(message: AnyMessage): Promise<void> {
 		if ("id" in message && !("method" in message)) {
 			const pending = this.#pending.get(message.id);
 			if (!pending) return;
+			// A reply must carry exactly one of `result`/`error`, and an error
+			// must be a `{ code, message }` object. Anything else is malformed:
+			// close so this and every other pending request settles instead of
+			// dereferencing an invalid payload or leaving a request hanging.
+			if (("error" in message) === ("result" in message)) {
+				this.close(RpcError.invalidRequest({ id: message.id }));
+				return;
+			}
+			if ("error" in message) {
+				const error: unknown = message.error;
+				if (!isErrorResponse(error)) {
+					this.close(RpcError.invalidRequest({ id: message.id }));
+					return;
+				}
+				this.#pending.delete(message.id);
+				pending.reject(new RpcError(error.code, error.message, error.data));
+				return;
+			}
 			this.#pending.delete(message.id);
-			if ("error" in message) pending.reject(new RpcError(message.error.code, message.error.message, message.error.data));
-			else pending.resolve(message.result);
+			pending.resolve(message.result);
 			return;
 		}
 		if (!("method" in message)) return;

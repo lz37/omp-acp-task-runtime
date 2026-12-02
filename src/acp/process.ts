@@ -59,6 +59,10 @@ const STRIPPED_ENV_KEYS: Record<string, true> = {
 /** A stripped key pattern for token/socket/IPC values. */
 const STRIPPED_ENV_PATTERN = /^(PI|OMP)_.*(TOKEN|SECRET|SOCKET|IPC)/i;
 
+function isStrippedEnvKey(key: string): boolean {
+	return STRIPPED_ENV_KEYS[key] === true || STRIPPED_ENV_PATTERN.test(key);
+}
+
 /** Minimal environment needed by a CLI when `inheritEnv: false` or an allowlist is used. */
 const SAFE_BASELINE_KEYS = [
 	"PATH",
@@ -96,22 +100,26 @@ export function buildChildEnv(
 	parentEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
-	if (inheritEnv !== false) {
+	const allowlist = Array.isArray(inheritEnv);
+	// Full inheritance only. Array mode is an allowlist: the safe baseline plus
+	// explicitly named parent variables, never the unfiltered parent env.
+	if (inheritEnv !== false && !allowlist) {
 		for (const [key, value] of Object.entries(parentEnv)) {
 			if (value === undefined) continue;
-			if (STRIPPED_ENV_KEYS[key] === true || STRIPPED_ENV_PATTERN.test(key)) continue;
+			if (isStrippedEnvKey(key)) continue;
 			env[key] = value;
 		}
 	}
-	if (inheritEnv === false || Array.isArray(inheritEnv)) {
+	if (inheritEnv === false || allowlist) {
 		for (const key of SAFE_BASELINE_KEYS) {
-			if (env[key] !== undefined) continue;
+			if (env[key] !== undefined || isStrippedEnvKey(key)) continue;
 			const value = parentEnv[key];
 			if (value !== undefined) env[key] = value;
 		}
 	}
-	if (Array.isArray(inheritEnv)) {
+	if (allowlist) {
 		for (const key of inheritEnv) {
+			if (isStrippedEnvKey(key)) continue;
 			const value = parentEnv[key];
 			if (value !== undefined) env[key] = value;
 		}

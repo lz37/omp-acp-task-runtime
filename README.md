@@ -130,6 +130,15 @@ Notes:
 - **Process/session:** one ACP child process per task, own process group on
   POSIX, bounded stderr ring buffer, startup timeout across spawn/initialize/
   session/new/mode/model.
+- **Environment:** full inheritance strips OMP/PI internal keys plus
+  token/secret/socket/IPC names. `inheritEnv: false` gives only a safe CLI
+  baseline; an array is an allowlist built from that baseline plus the named
+  parent variables, filtered by the same strip rules (never the unfiltered
+  parent env). Profile `env` applies last.
+- **Transport:** newline-delimited JSON-RPC with an 8 MiB frame bound checked
+  before parsing. A malformed or oversized frame closes the connection and
+  rejects every pending request; malformed replies (invalid `error`, both
+  `result` and `error`, or neither) do the same instead of throwing unhandled.
 - **Initialize:** protocol v1; `clientCapabilities.fs.readTextFile` and
   `writeTextFile` false; `terminal` false; `clientInfo: {name:"oh-my-pi"}`.
 - **Session:** `session/new` with the effective `cwd` and exactly one MCP
@@ -222,6 +231,13 @@ network, no `agy` login, no real model call.
   forwarded, caller-bound `wait` with no `agentId` in the schema or bridge
   request, cycle/depth errors surfaced from core, malformed args, missing host
   and invalid token fail closed.
+- `test/process.test.ts`: allowlist mode keeps only the safe baseline plus
+  filtered explicit names (unrelated and OMP/PI internal keys stay out), full
+  inheritance strips internals, and `inheritEnv: false` yields only the
+  baseline.
+- `test/transport.test.ts`: oversized frames close the connection and reject
+  pending requests; malformed error replies and ambiguous result+error replies
+  close the connection and settle every pending request.
 - `test/registration.test.ts`: extension registers `acp` as `kind: "external"`
   with thin capabilities; separate session APIs get independent runtime
   instances with no load-time unregister; old cores fail loudly.
@@ -243,10 +259,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-31 pass
+37 pass
 0 fail
-166 expect() calls
-Ran 31 tests across 4 files.
+180 expect() calls
+Ran 37 tests across 6 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`
@@ -267,7 +283,9 @@ The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.na
   are unsupported by core for external runtimes in this version.
 - `park()`/cold revival is not implemented; capabilities declare `resume: "none"`.
 - No A2A support (out of scope by design).
-- No remote is configured in this checkout; nothing was pushed or published.
+- The public reference repository is
+  [`lz37/omp-acp-task-runtime`](https://github.com/lz37/omp-acp-task-runtime);
+  no marketplace listing or OMP core PR is part of this project.
 
 ## License
 

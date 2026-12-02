@@ -84,14 +84,15 @@ const SAFE_BASELINE_KEYS = [
 	"XDG_RUNTIME_DIR",
 ];
 
-/** How much of the parent environment the remote agent inherits. */
-export type InheritEnv = boolean | string[];
+/** How much of the parent environment the remote agent inherits (v1: allowlist only). */
+export type InheritEnv = false | readonly string[];
 
 /**
  * Builds the child environment:
- * - inherits the parent env (stripping OMP/PI internals) by default;
- * - `false` gives only a safe baseline;
- * - an array gives the safe baseline plus those named parent variables;
+ * - always starts from the safe CLI baseline and never copies the full parent
+ *   environment (v1 requires allowlist behavior);
+ * - an array adds those named parent variables, filtered by the same OMP/PI and
+ *   token/secret/socket/IPC strip rules;
  * - profile `env` is applied last.
  */
 export function buildChildEnv(
@@ -100,24 +101,12 @@ export function buildChildEnv(
 	parentEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
-	const allowlist = Array.isArray(inheritEnv);
-	// Full inheritance only. Array mode is an allowlist: the safe baseline plus
-	// explicitly named parent variables, never the unfiltered parent env.
-	if (inheritEnv !== false && !allowlist) {
-		for (const [key, value] of Object.entries(parentEnv)) {
-			if (value === undefined) continue;
-			if (isStrippedEnvKey(key)) continue;
-			env[key] = value;
-		}
+	for (const key of SAFE_BASELINE_KEYS) {
+		if (isStrippedEnvKey(key)) continue;
+		const value = parentEnv[key];
+		if (value !== undefined) env[key] = value;
 	}
-	if (inheritEnv === false || allowlist) {
-		for (const key of SAFE_BASELINE_KEYS) {
-			if (env[key] !== undefined || isStrippedEnvKey(key)) continue;
-			const value = parentEnv[key];
-			if (value !== undefined) env[key] = value;
-		}
-	}
-	if (allowlist) {
+	if (Array.isArray(inheritEnv)) {
 		for (const key of inheritEnv) {
 			if (isStrippedEnvKey(key)) continue;
 			const value = parentEnv[key];

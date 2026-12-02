@@ -54,7 +54,7 @@ export interface AcpLaunchOptions {
 	command: string;
 	args: string[];
 	env: Record<string, string>;
-	inheritEnv: boolean | string[];
+	inheritEnv: false | string[];
 	mode?: string;
 	authMethod?: string;
 	legacySetModel: boolean;
@@ -245,11 +245,17 @@ export function parseAcpProfile(profile: TaskRuntimeProfile | undefined): AcpPro
 	const args = raw.args === undefined ? [] : readStringArray(profileId, raw.args, "args");
 	const env = raw.env === undefined ? {} : readStringRecord(profileId, raw.env, "env");
 
-	let inheritEnv: boolean | string[] = true;
+	let inheritEnv: false | string[] = false;
 	if (raw.inheritEnv !== undefined) {
+		if (raw.inheritEnv === true) {
+			fail(
+				profileId,
+				"inheritEnv: true (full parent inheritance) is not supported in v1; use false or an allowlist array of parent variable names",
+			);
+		}
 		inheritEnv =
 			typeof raw.inheritEnv === "boolean"
-				? readBoolean(profileId, raw.inheritEnv, "inheritEnv")
+				? false
 				: readStringArray(profileId, raw.inheritEnv, "inheritEnv");
 	}
 

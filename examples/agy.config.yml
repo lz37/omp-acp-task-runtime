@@ -16,8 +16,9 @@ task:
         startupTimeoutMs: 30000
         # Headless-safe default. Use "auto-allow-read" only for interactive use.
         permissionPolicy: reject
-        # Never forward OMP/PI internals to the remote agent.
-        inheritEnv: true
+        # v1 environment is an allowlist: only a safe CLI baseline is inherited.
+        # Add parent variable names the agent needs (e.g. ["HTTPS_PROXY"]).
+        # inheritEnv: ["HTTPS_PROXY"]
         agentControl:
           enabled: true
           serverName: omp-agent-control

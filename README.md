@@ -135,11 +135,11 @@ Notes:
 - **Process/session:** one ACP child process per task, own process group on
   POSIX, bounded stderr ring buffer, startup timeout across spawn/initialize/
   session/new/mode/model.
-- **Environment:** full inheritance strips OMP/PI internal keys plus
-  token/secret/socket/IPC names. `inheritEnv: false` gives only a safe CLI
-  baseline; an array is an allowlist built from that baseline plus the named
-  parent variables, filtered by the same strip rules (never the unfiltered
-  parent env). Profile `env` applies last.
+- **Environment:** v1 never inherits the full parent env. The default (and
+  `inheritEnv: false`) is a safe CLI baseline; an array adds only the named
+  parent variables, filtered by OMP/PI internal and token/secret/socket/IPC
+  strip rules. `inheritEnv: true` (full inheritance) is rejected. Profile `env`
+  applies last.
 - **Transport:** newline-delimited JSON-RPC with an 8 MiB frame bound checked
   before parsing. A malformed or oversized frame closes the connection and
   rejects every pending request; malformed replies (invalid `error`, both
@@ -242,10 +242,11 @@ network, no `agy` login, no real model call.
   an invalid mode rejected before core, caller-bound `wait` with no `agentId`
   in the schema or bridge request, cycle/depth errors surfaced from core,
   malformed args, missing host and invalid token fail closed.
-- `test/process.test.ts`: allowlist mode keeps only the safe baseline plus
-  filtered explicit names (unrelated and OMP/PI internal keys stay out), full
-  inheritance strips internals, and `inheritEnv: false` yields only the
-  baseline.
+- `test/process.test.ts`: the default safe baseline excludes unrelated provider
+  keys and OMP/PI internals; explicitly allowlisted parent names (including a
+  provider key) pass while internal keys stay filtered; `inheritEnv: false`
+  stays baseline-only; profiles default to the baseline and reject
+  `inheritEnv: true`.
 - `test/transport.test.ts`: oversized frames close the connection and reject
   pending requests; malformed error replies and ambiguous result+error replies
   close the connection and settle every pending request.
@@ -270,10 +271,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-38 pass
+39 pass
 0 fail
-187 expect() calls
-Ran 38 tests across 6 files.
+193 expect() calls
+Ran 39 tests across 6 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

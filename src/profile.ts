@@ -57,7 +57,6 @@ export interface AcpLaunchOptions {
 	inheritEnv: false | string[];
 	mode?: string;
 	authMethod?: string;
-	legacySetModel: boolean;
 	additionalDirectories: string[];
 	stderrLimitBytes: number;
 	cancelGraceMs: number;
@@ -268,8 +267,15 @@ export function parseAcpProfile(profile: TaskRuntimeProfile | undefined): AcpPro
 		permissionPolicy = value as PermissionPolicy;
 	}
 
-	const legacySetModel =
-		raw.legacySetModel === undefined ? false : readBoolean(profileId, raw.legacySetModel, "legacySetModel");
+	// v1 accepts only a confirmable config-option selection. The legacy
+	// `session/set_model` method has no state to verify, so a peer that acked an
+	// empty response could still be running its default model.
+	if (raw.legacySetModel !== undefined && raw.legacySetModel !== false) {
+		fail(
+			profileId,
+			"legacySetModel is disabled in v1: session/set_model cannot confirm the active model; use a peer with a configOptions model selector",
+		);
+	}
 	const additionalDirectories =
 		raw.additionalDirectories === undefined
 			? []
@@ -302,7 +308,6 @@ export function parseAcpProfile(profile: TaskRuntimeProfile | undefined): AcpPro
 			inheritEnv,
 			...(mode === undefined ? {} : { mode }),
 			...(authMethod === undefined ? {} : { authMethod }),
-			legacySetModel,
 			additionalDirectories,
 			stderrLimitBytes,
 			cancelGraceMs,

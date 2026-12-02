@@ -17,6 +17,15 @@ function connection(): { rpc: RpcConnection; input: PassThrough; output: PassThr
 }
 
 describe("ACP JSON-RPC transport", () => {
+	it("rejects an oversized outbound frame before writing", async () => {
+		const { rpc, output } = connection();
+		const pending = rpc.request("session/prompt", { text: "x".repeat(MAX_RPC_FRAME_BYTES) });
+
+		await expect(pending).rejects.toThrow(/frame exceeded/);
+		expect(rpc.signal.aborted).toBe(false);
+		expect(output.readableLength).toBe(0);
+	});
+
 	it("closes on an oversized frame and rejects pending requests", async () => {
 		const { rpc, input } = connection();
 		const pending = rpc.request("session/new");

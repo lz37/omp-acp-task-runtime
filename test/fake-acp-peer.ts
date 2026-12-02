@@ -23,6 +23,7 @@ const models = (process.env.FAKE_ACP_MODELS ?? "gemini-3-pro,gemini-3-flash")
 	.filter(Boolean);
 const defaultModel = process.env.FAKE_ACP_DEFAULT_MODEL ?? models[0] ?? "gemini-3-pro";
 const assistantText = process.env.FAKE_ACP_TEXT ?? "Hello from fake ACP.";
+const followupText = process.env.FAKE_ACP_FOLLOWUP_TEXT;
 const delayMs = Number.parseInt(process.env.FAKE_ACP_DELAY_MS ?? "0", 10) || 0;
 const mode = process.env.FAKE_ACP_MODE ?? "normal";
 const ignoreCancel = process.env.FAKE_ACP_IGNORE_CANCEL === "1";
@@ -109,9 +110,10 @@ function finishPrompt(): void {
 
 function streamPromptUpdates(): void {
 	notifySession({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Considering the task" } });
-	const split = Math.ceil(assistantText.length / 2);
-	notifySession({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: assistantText.slice(0, split) } });
-	notifySession({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: assistantText.slice(split) } });
+	const text = promptCount > 1 && followupText !== undefined ? followupText : assistantText;
+	const split = Math.ceil(text.length / 2);
+	notifySession({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: text.slice(0, split) } });
+	notifySession({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: text.slice(split) } });
 	notifySession({
 		sessionUpdate: "tool_call",
 		toolCallId: "tool-1",

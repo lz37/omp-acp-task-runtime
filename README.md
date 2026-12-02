@@ -117,33 +117,35 @@ Notes:
   `auto-allow-read` allows only `read`/`search`/`think`. `prompt-parent` is
   accepted but currently fail-closed (interactive bridging is deferred).
 - If the remote agent exposes no `category: "model"` config option, leave
-  `defaultModel`/`runtimeModel` unset, or set `options.legacySetModel: true` for
-  pre-`configOptions` peers. An explicit unsupported selector fails the spawn
-  with the advertised list.
+  `defaultModel`/`runtimeModel` unset. An explicit selector with no confirmable
+  config option fails the spawn with the advertised list.
 - A config-option selection is confirmed, not assumed: after
   `session/set_config_option` the returned `configOptions` must contain the
   exact config option id that was sent, with `currentValue` exactly equal to
   the requested value. A missing id, a different current value, or an
   unverifiable response (including another model option reporting the requested
   value) fails the spawn before any `session/prompt`.
-- `options.legacySetModel` remains an explicit opt-in for peers that predate
-  config options; the legacy `session/set_model` method has no state to confirm,
-  so the adaptor can only check that it did not return an error.
+- `options.legacySetModel` is disabled in v1: the legacy `session/set_model`
+  method has no state to confirm, so an empty acknowledgement could leave the
+  peer on its default while the adaptor reports another model. Setting it to
+  `true` fails profile validation.
 
 ## Runtime behavior
 
 - **Process/session:** one ACP child process per task, own process group on
   POSIX, bounded stderr ring buffer, startup timeout across spawn/initialize/
-  session/new/mode/model.
+  session/new/mode/model. Termination targets the whole process group and does
+  not return merely because the leader exited while same-group children live.
 - **Environment:** v1 never inherits the full parent env. The default (and
   `inheritEnv: false`) is a safe CLI baseline; an array adds only the named
   parent variables, filtered by OMP/PI internal and token/secret/socket/IPC
   strip rules. `inheritEnv: true` (full inheritance) is rejected. Profile `env`
   applies last.
-- **Transport:** newline-delimited JSON-RPC with an 8 MiB frame bound checked
-  before parsing. A malformed or oversized frame closes the connection and
-  rejects every pending request; malformed replies (invalid `error`, both
-  `result` and `error`, or neither) do the same instead of throwing unhandled.
+- **Transport:** newline-delimited JSON-RPC with an 8 MiB frame bound in both
+  directions. Oversized outbound frames are rejected before write; malformed or
+  oversized inbound frames close the connection and reject every pending
+  request. Malformed replies (invalid `error`, both `result` and `error`, or
+  neither) do the same instead of throwing unhandled.
 - **Initialize:** protocol v1; `clientCapabilities.fs.readTextFile` and
   `writeTextFile` false; `terminal` false; `clientInfo: {name:"oh-my-pi"}`.
 - **Session:** `session/new` with the effective `cwd` and exactly one MCP
@@ -159,7 +161,9 @@ Notes:
   cannot change the reported resolved model.
 - **Result/usage:** ACP stop reasons map to `completed`/`cancelled`/`failed`.
   `PromptResponse.usage` and USD `usage_update` cost are reported verbatim; no
-  OMP pricing is applied to an opaque remote model.
+  OMP pricing is applied to an opaque remote model. Every completed
+  adaptor-owned follow-up replaces the agent artifact (`<id>.md`) with that
+  turn's final answer, so the artifact does not keep only the first answer.
 - **Cancel:** cooperative `session/cancel`, a bounded grace window, then
   process-group `SIGTERM`/`SIGKILL`. A peer crash is a failed turn; the prompt is
   never replayed or auto-restarted.
@@ -226,16 +230,17 @@ network, no `agy` login, no real model call.
 
 - `test/runtime.test.ts`: exact initialize/session-new/model/prompt wire; empty
   MCP list when the gateway is disabled; model fail-loud (unsupported, no
-  selector, and `set_config_option` confirmation that is missing, mismatched,
-  or reports the requested value under a different option id — with no prompt
-  sent); later `config_option_update` progress matched by the selected model
-  option id (a decoy update is ignored); cooperative cancel with exactly one
-  terminal response;
+  selector, legacy selection rejected, and `set_config_option` confirmation
+  that is missing, mismatched, or reports the requested value under a different
+  option id — with no prompt sent); later `config_option_update` progress
+  matched by the selected model option id (a decoy update is ignored);
+  cooperative cancel with exactly one terminal response;
   unresponsive cancel escalation with no replay; peer crash with no restart;
   idle follow-up; idle-TTL suspension during a follow-up with re-arm only on
-  idle; terminal edge for a failed follow-up; queued aside drain preserving the
-  initial result; cancel-and-prompt steer; preflight failures; idempotent
-  runtime/handle dispose; live gateway ↔ host wiring.
+  idle; terminal edge for a failed follow-up; follow-up artifact updated with
+  the latest answer; queued aside drain preserving the initial result;
+  cancel-and-prompt steer; preflight failures; idempotent runtime/handle
+  dispose; live gateway ↔ host wiring.
 - `test/gateway.test.ts`: granted-operation exposure, restricted grant not
   widened, configurable prefix/names, no coding tools, list/task/send/wait/
   cancel/status mapping, optional `send.mode` and `cancel.reason` forwarded with
@@ -247,9 +252,12 @@ network, no `agy` login, no real model call.
   provider key) pass while internal keys stay filtered; `inheritEnv: false`
   stays baseline-only; profiles default to the baseline and reject
   `inheritEnv: true`.
-- `test/transport.test.ts`: oversized frames close the connection and reject
-  pending requests; malformed error replies and ambiguous result+error replies
-  close the connection and settle every pending request.
+- `test/process-termination.test.ts`: a same-group child that outlives the ACP
+  leader is still terminated (POSIX process-group kill).
+- `test/transport.test.ts`: oversized inbound frames close the connection and
+  reject pending requests; oversized outbound frames are rejected before write
+  without closing the connection; malformed error replies and ambiguous
+  result+error replies close the connection and settle every pending request.
 - `test/registration.test.ts`: extension registers `acp` as `kind: "external"`
   with thin capabilities; separate session APIs get independent runtime
   instances with no load-time unregister; old cores fail loudly.
@@ -271,10 +279,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-39 pass
+43 pass
 0 fail
-193 expect() calls
-Ran 39 tests across 6 files.
+206 expect() calls
+Ran 43 tests across 7 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

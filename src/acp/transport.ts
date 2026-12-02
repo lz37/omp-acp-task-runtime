@@ -212,10 +212,22 @@ export class RpcConnection {
 	#onOutputError = (error: Error): void => this.close(error);
 
 	#write(message: AnyMessage): Promise<void> {
+		if (this.#abort.signal.aborted) {
+			return Promise.reject(this.#closeError ?? new Error("ACP connection closed"));
+		}
+		let frame: string;
+		try {
+			frame = `${JSON.stringify(message)}\n`;
+		} catch (error) {
+			return Promise.reject(error);
+		}
+		if (Buffer.byteLength(frame, "utf8") > MAX_RPC_FRAME_BYTES) {
+			return Promise.reject(RpcError.frameTooLarge(MAX_RPC_FRAME_BYTES));
+		}
 		const write = this.#writeTail.then(() => {
 			if (this.#abort.signal.aborted) throw this.#closeError ?? new Error("ACP connection closed");
 			const { promise, resolve, reject } = Promise.withResolvers<void>();
-			this.#output.write(`${JSON.stringify(message)}\n`, error => (error ? reject(error) : resolve()));
+			this.#output.write(frame, error => (error ? reject(error) : resolve()));
 			return promise;
 		});
 		this.#writeTail = write.catch(() => {});

@@ -150,6 +150,7 @@ export function createTestHost(
 	control: TaskRuntimeAgentControl,
 	cwd: string,
 	onEvent?: (event: TaskRuntimeEvent) => void,
+	artifactsDir?: string,
 ): TestHost {
 	const controller = new AbortController();
 	const events: TaskRuntimeEvent[] = [];
@@ -160,6 +161,7 @@ export function createTestHost(
 		taskDepth: 0,
 		runtimeId: "acp",
 		profileId: "agy",
+		...(artifactsDir === undefined ? {} : { artifactsDir }),
 		signal: controller.signal,
 		emit: event => {
 			events.push(event);
@@ -187,9 +189,15 @@ export async function spawnTestHandle(options: {
 	readonly control?: TaskRuntimeAgentControl;
 	readonly id?: string;
 	readonly onEvent?: (event: TaskRuntimeEvent) => void;
+	readonly artifactsDir?: string;
 }): Promise<SpawnedTestHandle> {
 	const control = options.control ?? fakeControl();
-	const { host, events, controller } = createTestHost(control, options.cwd, options.onEvent);
+	const { host, events, controller } = createTestHost(
+		control,
+		options.cwd,
+		options.onEvent,
+		options.artifactsDir,
+	);
 	const runtime = createAcpTaskRuntime(options.id === undefined ? {} : { id: options.id });
 	const handle = await runtime.spawn({
 		agentId: "Remote",

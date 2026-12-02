@@ -195,6 +195,29 @@ export class AcpProcess {
 		}
 	}
 
+	/** Whether any process in this leader's process group still exists. */
+	#groupAlive(pid: number): boolean {
+		try {
+			process.kill(-pid, 0);
+			return true;
+		} catch (error) {
+			return (error as NodeJS.ErrnoException).code === "EPERM";
+		}
+	}
+
+	/** Poll until the process group is empty or the deadline expires. */
+	async #waitGroupExit(pid: number, timeoutMs: number): Promise<boolean> {
+		const deadline = Date.now() + timeoutMs;
+		while (this.#groupAlive(pid)) {
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return false;
+			const { promise, resolve } = Promise.withResolvers<void>();
+			setTimeout(resolve, Math.min(25, remaining));
+			await promise;
+		}
+		return true;
+	}
+
 	/** Resolves with exit info, or `undefined` when the deadline expires first. */
 	async waitExit(timeoutMs: number): Promise<ExitInfo | undefined> {
 		if (this.#exited) return this.exit;
@@ -207,12 +230,24 @@ export class AcpProcess {
 		return promise;
 	}
 
-	/** SIGTERM, wait, then SIGKILL. Idempotent and safe after exit. */
+	/** SIGTERM, wait, then SIGKILL. Covers the whole group on POSIX, not just the leader. */
 	async terminate(graceMs: number, escalateMs = 2_000): Promise<void> {
-		if (this.#exited) return;
+		const pid = this.child.pid;
+		if (pid === undefined) return;
+		if (process.platform === "win32") {
+			if (this.#exited) return;
+			this.killGroup("SIGTERM");
+			if ((await this.waitExit(graceMs)) !== undefined) return;
+			this.killGroup("SIGKILL");
+			await this.waitExit(escalateMs);
+			return;
+		}
+		// A group leader may exit while same-group children keep running; the
+		// leader's exit alone is not termination of the runtime.
+		if (!this.#groupAlive(pid)) return;
 		this.killGroup("SIGTERM");
-		if ((await this.waitExit(graceMs)) !== undefined) return;
+		if (await this.#waitGroupExit(pid, graceMs)) return;
 		this.killGroup("SIGKILL");
-		await this.waitExit(escalateMs);
+		await this.#waitGroupExit(pid, escalateMs);
 	}
 }

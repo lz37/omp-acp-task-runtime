@@ -8,6 +8,9 @@
  * tools, skills, rules, context files, history, or OMP MCP servers.
  */
 
+import { randomUUID } from "node:crypto";
+import { rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { AcpClient, toUsageReport } from "./acp/client.ts";
 import type { McpServer, PromptResponse } from "./acp/protocol.ts";
 import type {
@@ -160,7 +163,9 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 	async runTurn(input: TaskRuntimeTurnInput): Promise<TaskRuntimeTurnResult> {
 		if (this.#disposed) return { outcome: "failed", output: "", error: "ACP runtime is disposed." };
 		if (this.#running) throw new AcpRuntimeError("turn_in_progress", "An ACP turn is already running.");
-		return await this.#execute(input.prompt, input.signal);
+		// Core persists the initial turn result itself; only adaptor-owned
+		// follow-up turns publish their terminal answer.
+		return await this.#execute(input.prompt, input.signal, false);
 	}
 
 	/** Starts or queues an OMP `write agent://<id>` message; core maps modes. */
@@ -226,7 +231,7 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 		this.#onDispose(this);
 	}
 
-	async #execute(prompt: string, signal: AbortSignal): Promise<TaskRuntimeTurnResult> {
+	async #execute(prompt: string, signal: AbortSignal, publishResult: boolean): Promise<TaskRuntimeTurnResult> {
 		const startedAt = Date.now();
 		this.#running = true;
 		this.#status = "running";
@@ -344,7 +349,28 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 			this.#settleStatus(outcome);
 		}
 
-		return this.#result(outcome, this.#textBuffer, error, stopReason, startedAt);
+		const result = this.#result(outcome, this.#textBuffer, error, stopReason, startedAt);
+		if (publishResult && outcome === "completed") await this.#publishFollowUpResult(result.output);
+		return result;
+	}
+
+	/**
+	 * Publish the latest completed adaptor-owned follow-up as the agent artifact.
+	 * Core writes the initial result once; follow-up turns are adaptor-owned, so
+	 * without this the artifact would keep only the first answer. Best-effort:
+	 * the turn result is already authoritative.
+	 */
+	async #publishFollowUpResult(output: string): Promise<void> {
+		const artifactsDir = this.#host.artifactsDir;
+		if (!artifactsDir || output.trim().length === 0) return;
+		const path = join(artifactsDir, `${this.#host.agentId}.md`);
+		const temp = `${path}.tmp-${randomUUID()}`;
+		try {
+			await writeFile(temp, output, "utf8");
+			await rename(temp, path);
+		} catch {
+			await rm(temp, { force: true }).catch(() => {});
+		}
 	}
 
 	/**
@@ -456,12 +482,12 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 		if (this.#disposed || this.#running) return;
 		const steer = this.#steerQueue.shift();
 		if (steer !== undefined) {
-			void this.#execute(steer, this.#host.signal).catch(() => {});
+			void this.#execute(steer, this.#host.signal, true).catch(() => {});
 			return;
 		}
 		const next = this.#queue.shift();
 		if (!next) return;
-		void this.#execute(next.body, this.#host.signal).catch(() => {});
+		void this.#execute(next.body, this.#host.signal, true).catch(() => {});
 	}
 
 	#onUpdate(update: Record<string, unknown>): void {

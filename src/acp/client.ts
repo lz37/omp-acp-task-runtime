@@ -420,26 +420,10 @@ export class AcpClient {
 		}
 
 		if (!option) {
-			if (this.#profile.options.legacySetModel) {
-				try {
-					await this.#rpc.request("session/set_model", { sessionId: session.sessionId, modelId: requested });
-					this.#resolvedModel = {
-						display: requested,
-						identity: `acp:${this.#profile.profileId}/${requested}`,
-					};
-					return;
-				} catch (error) {
-					throw new AcpModelSelectionError(
-						requested,
-						[],
-						`Legacy session/set_model failed: ${error instanceof Error ? error.message : String(error)}.`,
-					);
-				}
-			}
 			throw new AcpModelSelectionError(
 				requested,
 				[],
-				"The peer exposed no configOptions model selector; set options.legacySetModel for pre-configOptions agents.",
+				"The peer exposed no configOptions model selector; v1 requires a confirmable config option.",
 			);
 		}
 

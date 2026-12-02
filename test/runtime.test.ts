@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RpcConnection } from "../src/acp/transport.ts";
 import type { TaskRuntimeEvent, TaskRuntimeHandle } from "../src/core.ts";
@@ -186,6 +186,27 @@ describe("thin ACP runtime", () => {
 		expect(requests(records, "session/prompt")).toHaveLength(0);
 	});
 
+	it("rejects legacy model selection before spawn because it cannot confirm the model", async () => {
+		const dir = testDir();
+		const record = recordPath(dir);
+		await expect(
+			spawnTestHandle({
+				cwd: dir,
+				profileOptions: acpProfileOptions(
+					record,
+					{ FAKE_ACP_NO_MODEL_OPTION: "1" },
+					{ legacySetModel: true },
+				),
+				runtimeModel: "gemini-3-flash",
+			}),
+		).rejects.toThrow(/legacySetModel is disabled in v1/);
+
+		const records = readRecords(record);
+		expect(requests(records, "session/new")).toHaveLength(0);
+		expect(requests(records, "session/set_model")).toHaveLength(0);
+		expect(requests(records, "session/prompt")).toHaveLength(0);
+	});
+
 	it("refuses to prompt when set_config_option does not confirm the selected model", async () => {
 		for (const [mode, expected] of [
 			["omit", /did not confirm/],
@@ -263,6 +284,39 @@ describe("thin ACP runtime", () => {
 			display: "gemini-3-live",
 			identity: "acp:agy/gemini-3-live",
 		});
+	});
+
+	it("publishes each successful follow-up answer to the agent artifact", async () => {
+		const dir = testDir();
+		const record = recordPath(dir);
+		const spawned = await spawnTestHandle({
+			cwd: dir,
+			artifactsDir: dir,
+			profileOptions: acpProfileOptions(record, { FAKE_ACP_FOLLOWUP_TEXT: "Second answer." }),
+			runtimeModel: "gemini-3-flash",
+		});
+		cleanup.push(() => spawned.runtime.dispose?.());
+		const artifact = join(dir, "Remote.md");
+		writeFileSync(artifact, "Hello from fake ACP.");
+
+		const first = await spawned.handle.runTurn({
+			prompt: "Initial task",
+			turn: "initial",
+			signal: spawned.controller.signal,
+		});
+		expect(first.output).toBe("Hello from fake ACP.");
+
+		const deliver = spawned.handle.deliverMessage;
+		if (!deliver) throw new Error("deliverMessage is not implemented");
+		const delivery = await deliver.call(spawned.handle, { from: "Main", body: "Follow-up body" }, "followUp");
+		expect(delivery.outcome).toBe("injected");
+
+		await waitFor(
+			() => readFileSync(artifact, "utf8") === "Second answer.",
+			5_000,
+			"follow-up artifact",
+		);
+		expect(readFileSync(artifact, "utf8")).toBe("Second answer.");
 	});
 
 	it("cancels cooperatively with exactly one terminal response", async () => {

@@ -27,9 +27,14 @@ const delayMs = Number.parseInt(process.env.FAKE_ACP_DELAY_MS ?? "0", 10) || 0;
 const mode = process.env.FAKE_ACP_MODE ?? "normal";
 const ignoreCancel = process.env.FAKE_ACP_IGNORE_CANCEL === "1";
 const noModelOption = process.env.FAKE_ACP_NO_MODEL_OPTION === "1";
+// "confirm" (default) mirrors the selected value; "omit" drops configOptions;
+// "mismatch" echoes the old option without applying the value.
+const setConfigMode = process.env.FAKE_ACP_SET_CONFIG_MODE ?? "confirm";
+const crashPrompt = Number.parseInt(process.env.FAKE_ACP_CRASH_PROMPT ?? "0", 10) || 0;
 const sessionId = process.env.FAKE_ACP_SESSION_ID ?? "fake-session-1";
 
 let currentModel = defaultModel;
+let promptCount = 0;
 let activePrompt: { id: string | number; cancelled: boolean } | undefined;
 
 function record(direction: "in" | "out", message: unknown): void {
@@ -117,7 +122,8 @@ function streamPromptUpdates(): void {
 }
 
 async function handlePrompt(id: string | number): Promise<void> {
-	if (mode === "crash") {
+	promptCount += 1;
+	if (mode === "crash" || (crashPrompt > 0 && promptCount === crashPrompt)) {
 		process.stderr.write("fake peer crashing\n");
 		process.exit(7);
 	}
@@ -189,7 +195,11 @@ lines.on("line", line => {
 			return;
 		case "session/set_config_option": {
 			const value = params.value;
-			if (typeof value === "string") currentModel = value;
+			if (setConfigMode === "omit") {
+				sendResult(id, {});
+				return;
+			}
+			if (typeof value === "string" && setConfigMode === "confirm") currentModel = value;
 			sendResult(id, { configOptions: [modelOption()] });
 			return;
 		}

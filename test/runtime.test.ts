@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { RpcConnection } from "../src/acp/transport.ts";
+import type { TaskRuntimeEvent, TaskRuntimeHandle } from "../src/core.ts";
 import { asRecord } from "../src/guards.ts";
 import { ACP_TASK_RUNTIME_CAPABILITIES } from "../src/runtime.ts";
 import {
@@ -50,6 +51,12 @@ function envMap(server: Record<string, unknown>): Record<string, string> {
 		if (pair && typeof pair.name === "string" && typeof pair.value === "string") result[pair.name] = pair.value;
 	}
 	return result;
+}
+
+function statusEdges(events: readonly TaskRuntimeEvent[]): string[] {
+	return events
+		.filter((event): event is Extract<TaskRuntimeEvent, { type: "status" }> => event.type === "status")
+		.map(event => event.status);
 }
 
 describe("thin ACP runtime", () => {
@@ -139,6 +146,10 @@ describe("thin ACP runtime", () => {
 		}
 
 		expect(spawned.events.some(event => event.type === "model" && event.display === "gemini-3-flash")).toBe(true);
+		expect(spawned.handle.getResolvedModel?.()).toEqual({
+			display: "gemini-3-flash",
+			identity: "acp:agy/gemini-3-flash",
+		});
 		expect(spawned.events.filter(event => event.type === "text").map(event => event.text).join("")).toBe(
 			"Hello from fake ACP.",
 		);
@@ -173,6 +184,26 @@ describe("thin ACP runtime", () => {
 		const records = readRecords(record);
 		expect(requests(records, "session/new")).toHaveLength(1);
 		expect(requests(records, "session/prompt")).toHaveLength(0);
+	});
+
+	it("refuses to prompt when set_config_option does not confirm the selected model", async () => {
+		for (const [mode, expected] of [
+			["omit", /did not confirm/],
+			["mismatch", /reported .*gemini-3-pro/],
+		] as const) {
+			const dir = testDir();
+			const record = recordPath(dir);
+			await expect(
+				spawnTestHandle({
+					cwd: dir,
+					profileOptions: acpProfileOptions(record, { FAKE_ACP_SET_CONFIG_MODE: mode }),
+					runtimeModel: "gemini-3-flash",
+				}),
+			).rejects.toThrow(expected);
+			const records = readRecords(record);
+			expect(requests(records, "session/set_config_option")).toHaveLength(1);
+			expect(requests(records, "session/prompt")).toHaveLength(0);
+		}
 	});
 
 	it("cancels cooperatively with exactly one terminal response", async () => {
@@ -283,6 +314,102 @@ describe("thin ACP runtime", () => {
 		await waitFor(() => requests(readRecords(record), "session/prompt").length === 2, 5_000, "follow-up prompt");
 		const prompts = requests(readRecords(record), "session/prompt");
 		expect(paramsOf(prompts[1]!).prompt).toEqual([{ type: "text", text: "Follow-up body" }]);
+	});
+
+	it("suspends the idle reaper during a follow-up and re-arms it only on idle", async () => {
+		const dir = testDir();
+		const record = recordPath(dir);
+		let handle: TaskRuntimeHandle | undefined;
+		let turnSettled = false;
+		// Mirrors core's scheduleIdleTtl/markBusy decision without a wall clock:
+		// an idle edge on a genuinely idle handle arms the reaper; a running
+		// edge clears it. The reaper can only fire while `armed` is true.
+		let armed = false;
+		const armIfIdle = (): void => {
+			armed = turnSettled && handle?.status === "idle";
+		};
+		const spawned = await spawnTestHandle({
+			cwd: dir,
+			profileOptions: acpProfileOptions(record, { FAKE_ACP_DELAY_MS: "400" }),
+			runtimeModel: "gemini-3-pro",
+			onEvent: event => {
+				if (event.type !== "status") return;
+				if (event.status === "idle") armIfIdle();
+				else armed = false;
+			},
+		});
+		cleanup.push(() => spawned.runtime.dispose?.());
+		handle = spawned.handle;
+
+		const first = await spawned.handle.runTurn({
+			prompt: "Initial task",
+			turn: "initial",
+			signal: spawned.controller.signal,
+		});
+		expect(first.outcome).toBe("completed");
+		turnSettled = true;
+		armIfIdle(); // core schedules the TTL itself after a completed initial turn
+		expect(armed).toBe(true);
+
+		const deliver = spawned.handle.deliverMessage;
+		if (!deliver) throw new Error("deliverMessage is not implemented");
+		const delivery = await deliver.call(spawned.handle, { from: "Main", body: "Follow-up body" }, "followUp");
+		expect(delivery.outcome).toBe("injected");
+		const edgesAtDelivery = statusEdges(spawned.events).length;
+		armed = false; // core's markBusy() after an accepted delivery
+		await waitFor(() => requests(readRecords(record), "session/prompt").length === 2, 5_000, "follow-up prompt");
+
+		// While the follow-up is busy there is no idle edge to re-arm the TTL.
+		expect(spawned.handle.status).toBe("running");
+		expect(statusEdges(spawned.events).slice(edgesAtDelivery)).toEqual([]);
+		expect(armed).toBe(false);
+
+		await waitFor(() => spawned.handle.status === "idle", 5_000, "follow-up idle");
+		expect(armed).toBe(true);
+		expect(statusEdges(spawned.events)).toEqual(["running", "idle", "running", "idle"]);
+	});
+
+	it("publishes a terminal edge so core retires a failed follow-up handle", async () => {
+		const dir = testDir();
+		const record = recordPath(dir);
+		const retired = Promise.withResolvers<void>();
+		let handle: TaskRuntimeHandle | undefined;
+		let turnSettled = false;
+		let retiring = false;
+		const spawned = await spawnTestHandle({
+			cwd: dir,
+			profileOptions: acpProfileOptions(record, { FAKE_ACP_CRASH_PROMPT: "2" }),
+			runtimeModel: "gemini-3-pro",
+			onEvent: () => {
+				// Mirrors core's retireIfTerminal: after the initial turn settled,
+				// every event re-reads handle.status and retires a terminal handle.
+				if (!turnSettled || retiring) return;
+				const status = handle?.status;
+				if (status !== "failed" && status !== "cancelled" && status !== "disposed") return;
+				retiring = true;
+				void handle?.dispose().then(() => retired.resolve());
+			},
+		});
+		cleanup.push(() => spawned.runtime.dispose?.());
+		handle = spawned.handle;
+
+		const first = await spawned.handle.runTurn({
+			prompt: "Initial task",
+			turn: "initial",
+			signal: spawned.controller.signal,
+		});
+		expect(first.outcome).toBe("completed");
+		turnSettled = true;
+
+		const deliver = spawned.handle.deliverMessage;
+		if (!deliver) throw new Error("deliverMessage is not implemented");
+		const delivery = await deliver.call(spawned.handle, { from: "Main", body: "Crash the peer" }, "followUp");
+		expect(delivery.outcome).toBe("injected");
+		await retired.promise;
+		expect(spawned.handle.status).toBe("disposed");
+		expect(statusEdges(spawned.events)).toEqual(["running", "idle", "running"]);
+		expect(spawned.events.some(event => event.type === "stage" && event.label === "runtime failed")).toBe(true);
+		expect(requests(readRecords(record), "session/prompt")).toHaveLength(2);
 	});
 
 	it("queues an aside while running, preserves the initial result, then runs it", async () => {

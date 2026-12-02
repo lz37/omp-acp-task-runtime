@@ -2,7 +2,9 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type {
+	TaskRuntimeAgentCancelRequest,
 	TaskRuntimeAgentControl,
+	TaskRuntimeAgentSendRequest,
 	TaskRuntimeControlOperation,
 	TaskRuntime,
 	TaskRuntimeEvent,
@@ -92,6 +94,8 @@ export async function waitFor(predicate: () => boolean, timeoutMs = 5_000, label
 export interface FakeControlOptions {
 	readonly operations?: readonly TaskRuntimeControlOperation[];
 	readonly onTask?: (request: { readonly agent: string; readonly task: string }) => Promise<void> | void;
+	readonly onSend?: (request: TaskRuntimeAgentSendRequest) => Promise<void> | void;
+	readonly onCancel?: (request: TaskRuntimeAgentCancelRequest) => Promise<void> | void;
 }
 
 export function fakeControl(options: FakeControlOptions = {}): TaskRuntimeAgentControl {
@@ -113,11 +117,15 @@ export function fakeControl(options: FakeControlOptions = {}): TaskRuntimeAgentC
 			return { id: "Child", agent: request.agent, status: "spawned" as const };
 		},
 		send: async request => {
+			await options.onSend?.(request);
 			if (request.agentId === "outside") throw new Error("outside this external runtime's task tree");
 			return { outcome: "injected" as const };
 		},
 		wait: async () => ({ timedOut: true }),
-		cancel: async request => ({ status: "cancelled", message: `cancelled ${request.agentId}` }),
+		cancel: async request => {
+			await options.onCancel?.(request);
+			return { status: "cancelled", message: `cancelled ${request.agentId}` };
+		},
 		status: async request => ({
 			id: request.agentId,
 			agent: "remote",
@@ -133,7 +141,11 @@ export interface TestHost {
 	readonly controller: AbortController;
 }
 
-export function createTestHost(control: TaskRuntimeAgentControl, cwd: string): TestHost {
+export function createTestHost(
+	control: TaskRuntimeAgentControl,
+	cwd: string,
+	onEvent?: (event: TaskRuntimeEvent) => void,
+): TestHost {
 	const controller = new AbortController();
 	const events: TaskRuntimeEvent[] = [];
 	const host: TaskRuntimeHost = {
@@ -144,7 +156,10 @@ export function createTestHost(control: TaskRuntimeAgentControl, cwd: string): T
 		runtimeId: "acp",
 		profileId: "agy",
 		signal: controller.signal,
-		emit: event => events.push(event),
+		emit: event => {
+			events.push(event);
+			onEvent?.(event);
+		},
 		requestCancel: reason => controller.abort(reason),
 		agents: control,
 	};
@@ -166,9 +181,10 @@ export async function spawnTestHandle(options: {
 	readonly prompt?: string;
 	readonly control?: TaskRuntimeAgentControl;
 	readonly id?: string;
+	readonly onEvent?: (event: TaskRuntimeEvent) => void;
 }): Promise<SpawnedTestHandle> {
 	const control = options.control ?? fakeControl();
-	const { host, events, controller } = createTestHost(control, options.cwd);
+	const { host, events, controller } = createTestHost(control, options.cwd, options.onEvent);
 	const runtime = createAcpTaskRuntime(options.id === undefined ? {} : { id: options.id });
 	const handle = await runtime.spawn({
 		agentId: "Remote",

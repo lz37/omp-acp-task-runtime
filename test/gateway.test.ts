@@ -172,6 +172,40 @@ describe("agent-control MCP gateway", () => {
 		expect(callText(sendResult).text).toContain("injected");
 	});
 
+	it("drops removed send/cancel fields instead of forwarding them to core", async () => {
+		const sends: unknown[] = [];
+		const cancels: unknown[] = [];
+		const control = fakeControl({
+			onSend: request => {
+				sends.push(request);
+			},
+			onCancel: request => {
+				cancels.push(request);
+			},
+		});
+		const bridge = await startBridge(control);
+		const expected = names();
+		const gateway = spawnGateway(
+			gatewayEnv(bridge, { OMP_AGENT_GATEWAY_TOOL_NAMES: JSON.stringify(expected) }),
+		);
+		await initialize(gateway.rpc);
+
+		const sendResult = await gateway.rpc.request("tools/call", {
+			name: expected.send,
+			arguments: { agentId: "Remote", message: "hello", mode: "steer" },
+		});
+		expect(callText(sendResult).isError).toBe(false);
+
+		const cancelResult = await gateway.rpc.request("tools/call", {
+			name: expected.cancel,
+			arguments: { agentId: "Child", reason: "legacy field" },
+		});
+		expect(callText(cancelResult).isError).toBe(false);
+
+		expect(sends).toEqual([{ agentId: "Remote", message: "hello" }]);
+		expect(cancels).toEqual([{ agentId: "Child" }]);
+	});
+
 	it("does not widen a restricted grant", async () => {
 		const bridge = await startBridge(fakeControl({ operations: ["list", "send"] }));
 		const expected = names();

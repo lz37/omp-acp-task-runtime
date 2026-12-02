@@ -341,22 +341,43 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 			this.#running = false;
 			this.#promptDone = true;
 			this.#steerRequested = false;
-			if (this.#disposed) {
-				this.#status = "disposed";
-			} else if (outcome === "completed") {
-				this.#status = "idle";
-				this.#host.emit({ type: "status", status: "idle" });
-				// Defer: the new turn resets per-turn buffers/usage, and this turn's
-				// result must be computed from the current state first.
-				queueMicrotask(() => this.#scheduleDrain());
-			} else if (outcome === "cancelled") {
-				this.#status = "cancelled";
-			} else {
-				this.#status = "failed";
-			}
+			this.#settleStatus(outcome);
 		}
 
 		return this.#result(outcome, this.#textBuffer, error, stopReason, startedAt);
+	}
+
+	/**
+	 * Publish the status edge core keys off after a turn settles.
+	 *
+	 * - A queued follow-up keeps the handle visibly busy (`running`) and no
+	 *   `idle` edge is emitted, so core never arms its idle TTL between turns.
+	 * - A completed, quiescent turn emits `idle`, which lets core re-arm the
+	 *   idle TTL for a keep-alive handle.
+	 * - A terminal turn emits a final event (core's status event has no
+	 *   terminal value) so core re-reads `handle.status` and retires a
+	 *   failed/cancelled follow-up instead of leaking it until the idle TTL.
+	 */
+	#settleStatus(outcome: TaskRuntimeTurnResult["outcome"]): void {
+		if (this.#disposed) {
+			this.#status = "disposed";
+			return;
+		}
+		if (outcome === "completed") {
+			if (this.#queue.length > 0 || this.#steerQueue.length > 0 || this.#steerRequested) {
+				this.#status = "running";
+			} else {
+				this.#status = "idle";
+				this.#host.emit({ type: "status", status: "idle" });
+			}
+			// Defer: the new turn resets per-turn buffers/usage, and this turn's
+			// result must be computed from the current state first.
+			queueMicrotask(() => this.#scheduleDrain());
+			return;
+		}
+		const terminal = outcome === "cancelled" ? "cancelled" : "failed";
+		this.#status = terminal;
+		this.#host.emit({ type: "stage", label: `runtime ${terminal}` });
 	}
 
 	#takeSteer(aborted: boolean): string | undefined {

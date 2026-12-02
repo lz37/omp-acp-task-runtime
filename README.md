@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `4e7aa1db748acf2648859b16f95329922ac450e4` |
+| Commit | `bd4d4f8e6eb180cd13b39c0e8c8995a2b6b5bdd3` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
@@ -100,6 +100,14 @@ Notes:
   `defaultModel`/`runtimeModel` unset, or set `options.legacySetModel: true` for
   pre-`configOptions` peers. An explicit unsupported selector fails the spawn
   with the advertised list.
+- A config-option selection is confirmed, not assumed: after
+  `session/set_config_option` the returned `configOptions` must contain the
+  model option with `currentValue` exactly equal to the requested value. A
+  missing option, a different current value, or an unverifiable response fails
+  the spawn before any `session/prompt`.
+- `options.legacySetModel` remains an explicit opt-in for peers that predate
+  config options; the legacy `session/set_model` method has no state to confirm,
+  so the adaptor can only check that it did not return an error.
 
 ## Runtime behavior
 
@@ -126,6 +134,13 @@ Notes:
   `session/prompt`. Idle messages run immediately; `aside`/`followUp` while busy
   queue; `steer` cancels the active prompt and continues the same turn with the
   new text so core's turn result stays authoritative.
+- **Follow-up lifecycle:** every turn emits a `running` status edge. A completed
+  quiescent turn emits `idle`, which lets core re-arm the idle TTL; a completed
+  turn with queued work stays `running` and emits no `idle` edge, so core never
+  arms the idle reaper between turns. A terminal follow-up (`failed`/`cancelled`)
+  sets `handle.status` and publishes a final `stage` edge (the core status event
+  has no terminal value), so core re-reads the handle status and retires it
+  instead of waiting for the idle TTL.
 
 ## Agent-control gateway (external → OMP)
 
@@ -140,7 +155,9 @@ forwards to core's scoped `TaskRuntimeAgentControl`.
   call. Hiding or renaming a tool is never authorization.
 - Tools map 1:1 to the six semantic operations: `list`, `task`, `send`, `wait`,
   `cancel`, `status`. No coding tools (`read`/`write`/`edit`/`bash`/`grep`/…)
-  exist anywhere in the gateway.
+  exist anywhere in the gateway. `send` carries only `agentId`/`message` (OMP
+  chooses `followUp`/`aside` from the target's state) and `cancel` carries only
+  `agentId`; removed fields are never forwarded to core.
 - Names are configurable via `agentControl.toolPrefix` and
   `agentControl.tools.{list,task,send,wait,cancel,status}`.
 - Without a bridge (host API absent, wrong token, unreachable socket) the gateway
@@ -165,15 +182,19 @@ All tests use a deterministic fake ACP peer and a fake scoped control plane; no
 network, no `agy` login, no real model call.
 
 - `test/runtime.test.ts`: exact initialize/session-new/model/prompt wire; empty
-  MCP list when the gateway is disabled; model fail-loud (unsupported and no
-  selector); cooperative cancel with exactly one terminal response; unresponsive
-  cancel escalation with no replay; peer crash with no restart; idle follow-up;
-  queued aside drain preserving the initial result; cancel-and-prompt steer;
-  preflight failures; live gateway ↔ host wiring.
+  MCP list when the gateway is disabled; model fail-loud (unsupported, no
+  selector, and missing/mismatched `set_config_option` confirmation with no
+  prompt sent); cooperative cancel with exactly one terminal response;
+  unresponsive cancel escalation with no replay; peer crash with no restart;
+  idle follow-up; idle-TTL suspension during a follow-up with re-arm only on
+  idle; terminal edge for a failed follow-up; queued aside drain preserving the
+  initial result; cancel-and-prompt steer; preflight failures; live gateway ↔
+  host wiring.
 - `test/gateway.test.ts`: granted-operation exposure, restricted grant not
   widened, configurable prefix/names, no coding tools, list/task/send/wait/
-  cancel/status mapping, cycle/depth errors surfaced from core, malformed args,
-  missing host and invalid token fail closed.
+  cancel/status mapping, removed `send.mode`/`cancel.reason` fields not
+  forwarded, cycle/depth errors surfaced from core, malformed args, missing host
+  and invalid token fail closed.
 - `test/registration.test.ts`: extension registers `acp` as `kind: "external"`
   with thin capabilities; old cores fail loudly.
 - `test/manifest.test.ts`: `omp.extensions` points at the existing entry module.
@@ -193,10 +214,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-23 pass
+27 pass
 0 fail
-119 expect() calls
-Ran 23 tests across 4 files.
+144 expect() calls
+Ran 27 tests across 4 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

@@ -61,14 +61,7 @@ export function parseGatewayArguments(operation: ControlOperation, args: unknown
 		case "send": {
 			const agentId = nonEmpty(object, "agentId", "arguments");
 			const message = nonEmpty(object, "message", "arguments");
-			const mode = optionalStringField(object, "mode", "arguments");
-			if (mode !== undefined && mode !== "steer" && mode !== "aside" && mode !== "followUp") {
-				throw new Error('arguments.mode must be "steer", "aside", or "followUp"');
-			}
-			return {
-				operation: "send",
-				request: { agentId, message, ...(mode === undefined ? {} : { mode }) },
-			};
+			return { operation: "send", request: { agentId, message } };
 		}
 		case "wait": {
 			const agentId = optionalStringField(object, "agentId", "arguments");
@@ -85,11 +78,7 @@ export function parseGatewayArguments(operation: ControlOperation, args: unknown
 		}
 		case "cancel": {
 			const agentId = nonEmpty(object, "agentId", "arguments");
-			const reason = optionalStringField(object, "reason", "arguments");
-			return {
-				operation: "cancel",
-				request: { agentId, ...(reason === undefined ? {} : { reason }) },
-			};
+			return { operation: "cancel", request: { agentId } };
 		}
 		case "status": {
 			const agentId = nonEmpty(object, "agentId", "arguments");
@@ -118,7 +107,6 @@ const SCHEMAS: Record<ControlOperation, Readonly<Record<string, unknown>>> = {
 		properties: {
 			agentId: { ...STRING, description: "Scoped agent to message." },
 			message: { ...STRING, description: "Message body." },
-			mode: { type: "string", enum: ["steer", "aside", "followUp"] },
 		},
 		required: ["agentId", "message"],
 		additionalProperties: false,
@@ -136,7 +124,6 @@ const SCHEMAS: Record<ControlOperation, Readonly<Record<string, unknown>>> = {
 		type: "object",
 		properties: {
 			agentId: { ...STRING, description: "Scoped agent to cancel." },
-			reason: STRING,
 		},
 		required: ["agentId"],
 		additionalProperties: false,

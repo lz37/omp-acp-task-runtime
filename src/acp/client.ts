@@ -473,9 +473,39 @@ export class AcpClient {
 				}.`,
 			);
 		}
-		if (Array.isArray(response?.configOptions)) {
-			this.#session = { ...session, configOptions: response.configOptions };
+		// A successful JSON-RPC response is not proof the peer switched models.
+		// Require the returned config options to name this option with exactly
+		// the requested value before any prompt can run on a different model.
+		const configOptions = Array.isArray(response?.configOptions) ? response.configOptions : undefined;
+		const confirmed =
+			configOptions?.find(candidate => candidate.id === option.id) ??
+			configOptions?.find(candidate => candidate.category === "model");
+		if (!confirmed) {
+			throw new AcpModelSelectionError(
+				requested,
+				advertised,
+				`The peer did not confirm the model selection: session/set_config_option returned no ${JSON.stringify(
+					option.id,
+				)} config option. Refusing to prompt without confirmation.`,
+			);
 		}
+		if (confirmed.type !== "select") {
+			throw new AcpModelSelectionError(
+				requested,
+				advertised,
+				"The peer confirmed the model option as a non-select option; cannot verify the active model.",
+			);
+		}
+		if (confirmed.currentValue !== selected.value) {
+			throw new AcpModelSelectionError(
+				requested,
+				advertised,
+				`The peer reported ${JSON.stringify(confirmed.currentValue)} as the current model instead of ${JSON.stringify(
+					selected.value,
+				)}. Refusing to prompt with a different model.`,
+			);
+		}
+		this.#session = { ...session, configOptions: configOptions ?? [] };
 		this.#resolvedModel = {
 			display: selected.name || selected.value,
 			identity: `acp:${this.#profile.profileId}/${selected.value}`,

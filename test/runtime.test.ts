@@ -206,6 +206,33 @@ describe("thin ACP runtime", () => {
 		}
 	});
 
+	it("refuses a decoy model option that reports the requested value under another id", async () => {
+		const dir = testDir();
+		const record = recordPath(dir);
+		await expect(
+			spawnTestHandle({
+				cwd: dir,
+				profileOptions: acpProfileOptions(record, { FAKE_ACP_SET_CONFIG_MODE: "decoy" }),
+				runtimeModel: "gemini-3-flash",
+			}),
+		).rejects.toThrow(/did not confirm/);
+
+		const records = readRecords(record);
+		const setConfig = requests(records, "session/set_config_option");
+		expect(setConfig).toHaveLength(1);
+		// Premise: another model-category option reports the requested value,
+		// but the exact option id sent above is absent.
+		const reply = responsesFor(records, setConfig[0]!.message.id).map(resultOf)[0];
+		const options = Array.isArray(reply?.configOptions) ? reply.configOptions : [];
+		expect(options).toHaveLength(1);
+		expect(asRecord(options[0])).toMatchObject({
+			id: "model-alt",
+			category: "model",
+			currentValue: "gemini-3-flash",
+		});
+		expect(requests(records, "session/prompt")).toHaveLength(0);
+	});
+
 	it("cancels cooperatively with exactly one terminal response", async () => {
 		const dir = testDir();
 		const record = recordPath(dir);

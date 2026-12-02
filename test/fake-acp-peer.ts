@@ -28,7 +28,8 @@ const mode = process.env.FAKE_ACP_MODE ?? "normal";
 const ignoreCancel = process.env.FAKE_ACP_IGNORE_CANCEL === "1";
 const noModelOption = process.env.FAKE_ACP_NO_MODEL_OPTION === "1";
 // "confirm" (default) mirrors the selected value; "omit" drops configOptions;
-// "mismatch" echoes the old option without applying the value.
+// "mismatch" echoes the old value on the same option; "decoy" reports the
+// requested value on a different option id, leaving the sent id absent.
 const setConfigMode = process.env.FAKE_ACP_SET_CONFIG_MODE ?? "confirm";
 const crashPrompt = Number.parseInt(process.env.FAKE_ACP_CRASH_PROMPT ?? "0", 10) || 0;
 const sessionId = process.env.FAKE_ACP_SESSION_ID ?? "fake-session-1";
@@ -197,6 +198,11 @@ lines.on("line", line => {
 			const value = params.value;
 			if (setConfigMode === "omit") {
 				sendResult(id, {});
+				return;
+			}
+			if (setConfigMode === "decoy") {
+				if (typeof value === "string") currentModel = value;
+				sendResult(id, { configOptions: [{ ...modelOption(), id: "model-alt" }] });
 				return;
 			}
 			if (typeof value === "string" && setConfigMode === "confirm") currentModel = value;

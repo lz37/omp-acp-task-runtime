@@ -474,12 +474,12 @@ export class AcpClient {
 			);
 		}
 		// A successful JSON-RPC response is not proof the peer switched models.
-		// Require the returned config options to name this option with exactly
-		// the requested value before any prompt can run on a different model.
+		// Require the confirmation to come from the exact config option id that
+		// was sent, with exactly the requested value, before any prompt can run
+		// on a different model. A same-category option with another id is not
+		// evidence that this option changed.
 		const configOptions = Array.isArray(response?.configOptions) ? response.configOptions : undefined;
-		const confirmed =
-			configOptions?.find(candidate => candidate.id === option.id) ??
-			configOptions?.find(candidate => candidate.category === "model");
+		const confirmed = configOptions?.find(candidate => candidate.id === option.id);
 		if (!confirmed) {
 			throw new AcpModelSelectionError(
 				requested,

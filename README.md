@@ -102,9 +102,10 @@ Notes:
   with the advertised list.
 - A config-option selection is confirmed, not assumed: after
   `session/set_config_option` the returned `configOptions` must contain the
-  model option with `currentValue` exactly equal to the requested value. A
-  missing option, a different current value, or an unverifiable response fails
-  the spawn before any `session/prompt`.
+  exact config option id that was sent, with `currentValue` exactly equal to
+  the requested value. A missing id, a different current value, or an
+  unverifiable response (including another model option reporting the requested
+  value) fails the spawn before any `session/prompt`.
 - `options.legacySetModel` remains an explicit opt-in for peers that predate
   config options; the legacy `session/set_model` method has no state to confirm,
   so the adaptor can only check that it did not return an error.
@@ -185,8 +186,9 @@ network, no `agy` login, no real model call.
 
 - `test/runtime.test.ts`: exact initialize/session-new/model/prompt wire; empty
   MCP list when the gateway is disabled; model fail-loud (unsupported, no
-  selector, and missing/mismatched `set_config_option` confirmation with no
-  prompt sent); cooperative cancel with exactly one terminal response;
+  selector, and `set_config_option` confirmation that is missing, mismatched,
+  or reports the requested value under a different option id — with no prompt
+  sent); cooperative cancel with exactly one terminal response;
   unresponsive cancel escalation with no replay; peer crash with no restart;
   idle follow-up; idle-TTL suspension during a follow-up with re-arm only on
   idle; terminal edge for a failed follow-up; queued aside drain preserving the
@@ -217,10 +219,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-28 pass
+29 pass
 0 fail
-149 expect() calls
-Ran 28 tests across 4 files.
+154 expect() calls
+Ran 29 tests across 4 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

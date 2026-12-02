@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `009ac4f5d397cd285dab68c46bcb17ebf07509be` |
+| Commit | `13f949aa693caf04a85a18ac9e3feb76090da761` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
@@ -167,9 +167,10 @@ Notes:
   adaptor-owned follow-up replaces the agent artifact (`<id>.md`) with that
   turn's final answer, so the artifact does not keep only the first answer.
   Queued follow-ups start only after the prior turn's result and artifact
-  publication settle; the first follow-up waits briefly for core's one-time
-  initial artifact before replacing it, so a parked follow-up cannot be
-  overwritten by the initial answer.
+  publication settle. Core publishes the initial answer before draining parked
+  follow-ups, and the first follow-up additionally waits briefly for that file
+  before replacing it, so a parked follow-up cannot be overwritten by the
+  initial answer.
 - **Cancel:** cooperative `session/cancel`, a bounded grace window, then
   process-group `SIGTERM`/`SIGKILL`. A peer crash is a failed turn; the prompt is
   never replayed or auto-restarted.

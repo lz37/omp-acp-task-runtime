@@ -20,6 +20,33 @@ describe("extension registration", () => {
 		expect(registered?.capabilities.focusableSession).toBe(false);
 	});
 
+	it("registers per session without a process-global singleton or load-time unregister", () => {
+		const first: TaskRuntime[] = [];
+		const second: TaskRuntime[] = [];
+		const unregistered: string[] = [];
+		const api = (sink: TaskRuntime[]) => ({
+			registerTaskRuntime: (runtime: TaskRuntime) => {
+				sink.push(runtime);
+			},
+			unregisterTaskRuntime: (id: string) => {
+				unregistered.push(id);
+			},
+		});
+
+		extension(api(first));
+		extension(api(second));
+
+		expect(first).toHaveLength(1);
+		expect(second).toHaveLength(1);
+		expect(first[0]?.id).toBe("acp");
+		expect(second[0]?.id).toBe("acp");
+		// Each session gets its own runtime instance; no module-global registry.
+		expect(first[0]).not.toBe(second[0]);
+		// Load only registers. Core rebuilds the selectable set on suspension or
+		// unload and disposes session-owned runtimes at teardown.
+		expect(unregistered).toEqual([]);
+	});
+
 	it("fails loudly on a core without registerTaskRuntime", () => {
 		expect(() => extension({} as never)).toThrow(/registerTaskRuntime/);
 	});

@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `282ddd179f6ccd53d5a59ae30a2c2703ea5012a5` |
+| Commit | `61798b75403fb6f8d980455deb9fc8979e73d716` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
@@ -26,6 +26,14 @@ Built against the landed core task-runtime API:
 Required extension API: `pi.registerTaskRuntime(runtime)` (and optional
 `pi.unregisterTaskRuntime(id)`). Loading into a core without it throws; nothing
 silently falls back to the native `"omp"` runtime.
+
+Task-runtime registration is session-owned in core: each session sees only the
+runtimes its own extensions registered. This extension registers `acp` once
+during load, keeps its live handles in the runtime instance, and uses no
+process-global registry. Suspending/unloading the extension removes it from the
+session's selectable set; session teardown calls the runtime's `dispose()`,
+which closes live ACP handles. A different extension cannot replace the `acp`
+id in the same session — the second registration fails.
 
 `src/core.ts` is a **type-only re-export layer** for the real core contract
 (`@oh-my-pi/pi-coding-agent/task/runtime/types`). It is erased at runtime, so
@@ -51,9 +59,11 @@ extensions:
   - /absolute/path/to/omp-acp-task-runtime/src/index.ts
 ```
 
-A `task.runtimes` profile must exist for the `acp` runtime; see below. Profiles
-are user-scoped executable configuration. Core rejects a project layer that
-defines `task.runtimes`.
+A `task.runtimes` profile must exist for the `acp` runtime; see below.
+Executable runtime selection is operator-scoped: `task.runtimes` is user-scoped,
+selecting a profile whose setting came from a project layer fails preflight, and
+project-scoped `task.agentRuntimeOverrides` or project agent `runtime:`
+frontmatter cannot select an external runtime.
 
 ## `agy` configuration
 
@@ -208,14 +218,16 @@ network, no `agy` login, no real model call.
   request, cycle/depth errors surfaced from core, malformed args, missing host
   and invalid token fail closed.
 - `test/registration.test.ts`: extension registers `acp` as `kind: "external"`
-  with thin capabilities; old cores fail loudly.
+  with thin capabilities; separate session APIs get independent runtime
+  instances with no load-time unregister; old cores fail loudly.
 - `test/manifest.test.ts`: `omp.extensions` points at the existing entry module.
 
-Core registry integration (real core `TaskRuntimeRegistry` at the pinned commit):
+Core registry integration (real core `TaskRuntimeRegistry` at the pinned commit;
+fresh session-owned registry, owner isolation, teardown clear):
 
 ```
 $ OMP_CORE=/path/to/oh-my-pi bun run verify:core
-{"ids":["omp","acp"],"id":"acp","kind":"external","label":"ACP (thin external)","promptOwnership":"remote","modelSelection":"runtime-selector"}
+{"ids":["omp"],"cleared":["acp"],"duplicateRejected":true,"id":"acp","kind":"external","label":"ACP (thin external)","promptOwnership":"remote","modelSelection":"runtime-selector"}
 ```
 
 Verified locally:
@@ -226,10 +238,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-30 pass
+31 pass
 0 fail
-160 expect() calls
-Ran 30 tests across 4 files.
+166 expect() calls
+Ran 31 tests across 4 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

@@ -61,7 +61,14 @@ export function parseGatewayArguments(operation: ControlOperation, args: unknown
 		case "send": {
 			const agentId = nonEmpty(object, "agentId", "arguments");
 			const message = nonEmpty(object, "message", "arguments");
-			return { operation: "send", request: { agentId, message } };
+			const mode = optionalStringField(object, "mode", "arguments");
+			if (mode !== undefined && mode !== "steer" && mode !== "aside" && mode !== "followUp") {
+				throw new Error('arguments.mode must be "steer", "aside", or "followUp"');
+			}
+			return {
+				operation: "send",
+				request: { agentId, message, ...(mode === undefined ? {} : { mode }) },
+			};
 		}
 		case "wait": {
 			// Core reads only the caller's own mailbox; naming another agent is
@@ -78,7 +85,11 @@ export function parseGatewayArguments(operation: ControlOperation, args: unknown
 		}
 		case "cancel": {
 			const agentId = nonEmpty(object, "agentId", "arguments");
-			return { operation: "cancel", request: { agentId } };
+			const reason = optionalStringField(object, "reason", "arguments");
+			return {
+				operation: "cancel",
+				request: { agentId, ...(reason === undefined ? {} : { reason }) },
+			};
 		}
 		case "status": {
 			const agentId = nonEmpty(object, "agentId", "arguments");
@@ -107,6 +118,11 @@ const SCHEMAS: Record<ControlOperation, Readonly<Record<string, unknown>>> = {
 		properties: {
 			agentId: { ...STRING, description: "Scoped agent to message." },
 			message: { ...STRING, description: "Message body." },
+			mode: {
+				type: "string",
+				enum: ["steer", "aside", "followUp"],
+				description: "Optional delivery mode; absent lets OMP choose from the recipient's state.",
+			},
 		},
 		required: ["agentId", "message"],
 		additionalProperties: false,
@@ -123,6 +139,7 @@ const SCHEMAS: Record<ControlOperation, Readonly<Record<string, unknown>>> = {
 		type: "object",
 		properties: {
 			agentId: { ...STRING, description: "Scoped agent to cancel." },
+			reason: { ...STRING, description: "Optional diagnostic reason recorded by core." },
 		},
 		required: ["agentId"],
 		additionalProperties: false,

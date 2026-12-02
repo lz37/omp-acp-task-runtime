@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `b8b03f59c0638ea8c31c3bdfea652c41e3eab07b` |
+| Commit | `62956c762b84a6928c5c851b7317746799f76866` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.1` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
@@ -30,15 +30,17 @@ silently falls back to the native `"omp"` runtime.
 Task-runtime registration is session-owned in core: each session sees only the
 runtimes its own extensions registered. This extension registers `acp` once
 during load, keeps its live handles in the runtime instance, and uses no
-process-global registry. Core schedules disposal: suspending the extension
-removes it from the selectable set but retains the instance for resume and
-teardown, explicitly unloading it disposes that instance immediately, and
-session teardown disposes every remaining session-owned runtime exactly once. A
-runtime supplied by a caller that preloaded the extensions stays caller-owned.
-This runtime's `dispose()` is idempotent and closes every live ACP handle, so
-resume/unload/teardown paths cannot double-release it. A different extension
-cannot replace the `acp` id in the same session — the second registration
-fails.
+process-global registry. Core tracks a registration generation and lifetime:
+each spawn is bound to the generation it resolved, and suspending, replacing,
+or unloading the runtime aborts its lifetime so in-flight work stops. Core also
+schedules disposal: suspending the extension removes it from the selectable set
+but retains the instance for resume and teardown, explicitly unloading it
+disposes that instance immediately, and session teardown disposes every
+remaining session-owned runtime exactly once. A runtime supplied by a caller
+that preloaded the extensions stays caller-owned. This runtime's `dispose()` is
+idempotent and closes every live ACP handle, so resume/unload/teardown paths
+cannot double-release it. A different extension cannot replace the `acp` id in
+the same session — the second registration fails.
 
 `src/core.ts` is a **type-only re-export layer** for the real core contract
 (`@oh-my-pi/pi-coding-agent/task/runtime/types`). It is erased at runtime, so
@@ -185,11 +187,12 @@ forwards to core's scoped `TaskRuntimeAgentControl`.
   call. Hiding or renaming a tool is never authorization.
 - Tools map 1:1 to the six semantic operations: `list`, `task`, `send`, `wait`,
   `cancel`, `status`. No coding tools (`read`/`write`/`edit`/`bash`/`grep`/…)
-  exist anywhere in the gateway. `send` carries only `agentId`/`message` (OMP
-  chooses `followUp`/`aside` from the target's state) and `cancel` carries only
-  `agentId`; removed fields are never forwarded to core. `wait` reads only the
-  caller's own mailbox and accepts senders scoped against the live task tree at
-  delivery; its schema exposes only `from`/`timeoutMs` and never an `agentId`.
+  exist anywhere in the gateway. `send` also accepts optional `mode`
+  (`steer`/`aside`/`followUp`; absent lets OMP choose from the recipient's
+  state) and `cancel` accepts an optional diagnostic `reason`; both are
+  forwarded to core, which validates the mode. `wait` reads only the caller's
+  own mailbox and accepts senders scoped against the live task tree at delivery;
+  its schema exposes only `from`/`timeoutMs` and never an `agentId`.
 - Names are configurable via `agentControl.toolPrefix` and
   `agentControl.tools.{list,task,send,wait,cancel,status}`.
 - Without a bridge (host API absent, wrong token, unreachable socket) the gateway
@@ -223,14 +226,14 @@ network, no `agy` login, no real model call.
   unresponsive cancel escalation with no replay; peer crash with no restart;
   idle follow-up; idle-TTL suspension during a follow-up with re-arm only on
   idle; terminal edge for a failed follow-up; queued aside drain preserving the
-  initial result; cancel-and-prompt steer; preflight failures; live gateway ↔
-  host wiring.
+  initial result; cancel-and-prompt steer; preflight failures; idempotent
+  runtime/handle dispose; live gateway ↔ host wiring.
 - `test/gateway.test.ts`: granted-operation exposure, restricted grant not
   widened, configurable prefix/names, no coding tools, list/task/send/wait/
-  cancel/status mapping, removed `send.mode`/`cancel.reason` fields not
-  forwarded, caller-bound `wait` with no `agentId` in the schema or bridge
-  request, cycle/depth errors surfaced from core, malformed args, missing host
-  and invalid token fail closed.
+  cancel/status mapping, optional `send.mode` and `cancel.reason` forwarded with
+  an invalid mode rejected before core, caller-bound `wait` with no `agentId`
+  in the schema or bridge request, cycle/depth errors surfaced from core,
+  malformed args, missing host and invalid token fail closed.
 - `test/process.test.ts`: allowlist mode keeps only the safe baseline plus
   filtered explicit names (unrelated and OMP/PI internal keys stay out), full
   inheritance strips internals, and `inheritEnv: false` yields only the
@@ -248,7 +251,7 @@ fresh session-owned registry, owner isolation, teardown clear):
 
 ```
 $ OMP_CORE=/path/to/oh-my-pi bun run verify:core
-{"ids":["omp"],"cleared":["acp"],"duplicateRejected":true,"id":"acp","kind":"external","label":"ACP (thin external)","promptOwnership":"remote","modelSelection":"runtime-selector"}
+{"ids":["omp"],"cleared":["acp"],"duplicateRejected":true,"id":"acp","generation":2,"lifetimeAborted":true,"kind":"external","label":"ACP (thin external)","promptOwnership":"remote","modelSelection":"runtime-selector"}
 ```
 
 Verified locally:
@@ -259,10 +262,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-37 pass
+38 pass
 0 fail
-180 expect() calls
-Ran 37 tests across 6 files.
+187 expect() calls
+Ran 38 tests across 6 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

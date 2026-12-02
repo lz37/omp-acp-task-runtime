@@ -172,7 +172,7 @@ describe("agent-control MCP gateway", () => {
 		expect(callText(sendResult).text).toContain("injected");
 	});
 
-	it("drops removed send/cancel fields instead of forwarding them to core", async () => {
+	it("forwards optional send mode and cancel reason, rejecting an invalid mode", async () => {
 		const sends: unknown[] = [];
 		const cancels: unknown[] = [];
 		const control = fakeControl({
@@ -190,20 +190,38 @@ describe("agent-control MCP gateway", () => {
 		);
 		await initialize(gateway.rpc);
 
+		const listed = asRecord(await gateway.rpc.request("tools/list", {}));
+		const tools = (Array.isArray(listed?.tools) ? listed.tools : []).map(tool => asRecord(tool));
+		const propertiesOf = (name: string) => {
+			const schema = asRecord(tools.find(tool => tool?.name === name)?.inputSchema);
+			return asRecord(schema?.properties);
+		};
+		expect(Object.keys(propertiesOf(expected.send) ?? {}).sort()).toEqual(["agentId", "message", "mode"]);
+		expect(Object.keys(propertiesOf(expected.cancel) ?? {}).sort()).toEqual(["agentId", "reason"]);
+
 		const sendResult = await gateway.rpc.request("tools/call", {
 			name: expected.send,
 			arguments: { agentId: "Remote", message: "hello", mode: "steer" },
 		});
-		expect(callText(sendResult).isError).toBe(false);
+		expect(callText(sendResult).text).toContain("injected");
 
 		const cancelResult = await gateway.rpc.request("tools/call", {
 			name: expected.cancel,
-			arguments: { agentId: "Child", reason: "legacy field" },
+			arguments: { agentId: "Child", reason: "diagnostic reason" },
 		});
-		expect(callText(cancelResult).isError).toBe(false);
+		expect(callText(cancelResult).text).toContain("cancelled");
 
-		expect(sends).toEqual([{ agentId: "Remote", message: "hello" }]);
-		expect(cancels).toEqual([{ agentId: "Child" }]);
+		expect(sends).toEqual([{ agentId: "Remote", message: "hello", mode: "steer" }]);
+		expect(cancels).toEqual([{ agentId: "Child", reason: "diagnostic reason" }]);
+
+		const invalid = await gateway.rpc.request("tools/call", {
+			name: expected.send,
+			arguments: { agentId: "Remote", message: "hello", mode: "bogus" },
+		});
+		const invalidText = callText(invalid);
+		expect(invalidText.isError).toBe(true);
+		expect(invalidText.text).toMatch(/mode must be/);
+		expect(sends).toHaveLength(1);
 	});
 
 	it("waits only on the caller's mailbox and never forwards a wait agent id", async () => {

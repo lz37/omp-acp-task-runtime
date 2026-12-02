@@ -544,6 +544,21 @@ describe("thin ACP runtime", () => {
 		expect(firstResult.some(body => body.stopReason === "cancelled")).toBe(true);
 	});
 
+	it("disposes the runtime and its live handle idempotently", async () => {
+		const dir = testDir();
+		const spawned = await spawnTestHandle({
+			cwd: dir,
+			profileOptions: acpProfileOptions(join(dir, "unused.jsonl")),
+			runtimeModel: "gemini-3-pro",
+		});
+		expect(spawned.handle.status).toBe("idle");
+
+		await spawned.runtime.dispose?.();
+		await spawned.runtime.dispose?.();
+
+		expect(spawned.handle.status).toBe("disposed");
+	});
+
 	it("preflights profile, command, plan mode, and isolation fail-closed", async () => {
 		const dir = testDir();
 		const spawned = await spawnTestHandle({

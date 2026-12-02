@@ -6,6 +6,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { RpcConnection } from "./transport.ts";
 
+/** How a process-group termination concluded. `signalled` means escalation was sent but the group was still visible. */
+export type AcpTerminationStatus = "exited" | "terminated" | "signalled";
+
 /** Exit information for a terminated ACP peer. */
 export interface ExitInfo {
 	code: number | null;
@@ -231,23 +234,22 @@ export class AcpProcess {
 	}
 
 	/** SIGTERM, wait, then SIGKILL. Covers the whole group on POSIX, not just the leader. */
-	async terminate(graceMs: number, escalateMs = 2_000): Promise<void> {
+	async terminate(graceMs: number, escalateMs = 2_000): Promise<AcpTerminationStatus> {
 		const pid = this.child.pid;
-		if (pid === undefined) return;
+		if (pid === undefined) return "exited";
 		if (process.platform === "win32") {
-			if (this.#exited) return;
+			if (this.#exited) return "exited";
 			this.killGroup("SIGTERM");
-			if ((await this.waitExit(graceMs)) !== undefined) return;
+			if ((await this.waitExit(graceMs)) !== undefined) return "terminated";
 			this.killGroup("SIGKILL");
-			await this.waitExit(escalateMs);
-			return;
+			return (await this.waitExit(escalateMs)) !== undefined ? "terminated" : "signalled";
 		}
 		// A group leader may exit while same-group children keep running; the
 		// leader's exit alone is not termination of the runtime.
-		if (!this.#groupAlive(pid)) return;
+		if (!this.#groupAlive(pid)) return "exited";
 		this.killGroup("SIGTERM");
-		if (await this.#waitGroupExit(pid, graceMs)) return;
+		if (await this.#waitGroupExit(pid, graceMs)) return "terminated";
 		this.killGroup("SIGKILL");
-		await this.#waitGroupExit(pid, escalateMs);
+		return (await this.#waitGroupExit(pid, escalateMs)) ? "terminated" : "signalled";
 	}
 }

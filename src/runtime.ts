@@ -213,7 +213,10 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 		if (this.#running && !this.#promptDone && !this.#disposed) {
 			// The peer ignored session/cancel; terminate the process group. The
 			// pending prompt rejects and the turn settles as cancelled.
-			await this.#client.terminate();
+			const termination = await this.#client.terminate();
+			if (termination === "signalled") {
+				this.#cancelReason = `${this.#cancelReason ?? "Cancelled"}; ACP process group still alive after SIGKILL (termination unconfirmed)`;
+			}
 		}
 	}
 
@@ -473,7 +476,10 @@ class AcpTaskHandle implements TaskRuntimeHandle {
 		await this.#awaitPromptSettled(this.#profile.options.cancelGraceMs);
 		if (!this.#steerRequested) return;
 		if (this.#running && !this.#promptDone && !this.#disposed) {
-			await this.#client.terminate();
+			const termination = await this.#client.terminate();
+			if (termination === "signalled") {
+				this.#cancelReason = `${this.#cancelReason ?? "Cancelled"}; ACP process group still alive after SIGKILL (termination unconfirmed)`;
+			}
 		}
 	}
 

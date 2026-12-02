@@ -25,7 +25,7 @@ import type {
 	Usage,
 } from "./protocol.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
-import { AcpProcess } from "./process.ts";
+import { AcpProcess, type AcpTerminationStatus } from "./process.ts";
 import { buildChildEnv } from "./process.ts";
 import { RpcConnection, RpcError } from "./transport.ts";
 
@@ -96,6 +96,7 @@ export class AcpClient {
 	#session: AcpSessionState | undefined;
 	#active: ActivePrompt | undefined;
 	#closed = false;
+	#terminationStatus: AcpTerminationStatus | undefined;
 	#resolvedModel: ResolvedRemoteModel | undefined;
 	/** Exact config option id selected for the model, reused for later progress updates. */
 	#modelConfigId: string | undefined;
@@ -227,8 +228,8 @@ export class AcpClient {
 	}
 
 	/** Best-effort `session/close`, then terminate the process group. Idempotent. */
-	async close(): Promise<void> {
-		if (this.#closed) return;
+	async close(): Promise<AcpTerminationStatus> {
+		if (this.#closed) return this.#terminationStatus ?? "exited";
 		this.#closed = true;
 		const session = this.#session;
 		if (session) {
@@ -242,12 +243,20 @@ export class AcpClient {
 			}
 		}
 		this.#rpc.close(new AcpRuntimeError("disposed", "ACP client closed."));
-		await this.#process.terminate(this.#profile.options.cancelGraceMs, this.#profile.options.killGraceMs);
+		this.#terminationStatus = await this.#process.terminate(
+			this.#profile.options.cancelGraceMs,
+			this.#profile.options.killGraceMs,
+		);
+		return this.#terminationStatus;
 	}
 
 	/** Terminates the process group immediately (cancellation escalation). */
-	async terminate(): Promise<void> {
-		await this.#process.terminate(this.#profile.options.cancelGraceMs, this.#profile.options.killGraceMs);
+	async terminate(): Promise<AcpTerminationStatus> {
+		this.#terminationStatus = await this.#process.terminate(
+			this.#profile.options.cancelGraceMs,
+			this.#profile.options.killGraceMs,
+		);
+		return this.#terminationStatus;
 	}
 
 	#requireSession(): AcpSessionState {

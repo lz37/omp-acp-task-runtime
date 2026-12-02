@@ -136,6 +136,8 @@ Notes:
   POSIX, bounded stderr ring buffer, startup timeout across spawn/initialize/
   session/new/mode/model. Termination targets the whole process group and does
   not return merely because the leader exited while same-group children live.
+  It reports `exited`/`terminated` only when confirmed; a group still visible
+  after SIGKILL is reported as `signalled` (unconfirmed), not as terminated.
 - **Environment:** v1 never inherits the full parent env. The default (and
   `inheritEnv: false`) is a safe CLI baseline; an array adds only the named
   parent variables, filtered by OMP/PI internal and token/secret/socket/IPC
@@ -204,9 +206,10 @@ forwards to core's scoped `TaskRuntimeAgentControl`.
 - Tools map 1:1 to the six semantic operations: `list`, `task`, `send`, `wait`,
   `cancel`, `status`. No coding tools (`read`/`write`/`edit`/`bash`/`grep`/…)
   exist anywhere in the gateway. `send` also accepts optional `mode`
-  (`steer`/`aside`/`followUp`; absent lets OMP choose from the recipient's
-  state) and `cancel` accepts an optional diagnostic `reason`; both are
-  forwarded to core, which validates the mode. `wait` reads only the caller's
+  (`steer`/`aside`/`followUp`, forwarded to core); it applies only to a live
+  external recipient, while normal native delivery ignores it and lets the bus
+  choose. `cancel` accepts an optional diagnostic `reason`; both are forwarded
+  to core, which validates the mode. `wait` reads only the caller's
   own mailbox and accepts senders scoped against the live task tree at delivery;
   its schema exposes only `from`/`timeoutMs` and never an `agentId`.
 - Names are configurable via `agentControl.toolPrefix` and
@@ -258,7 +261,8 @@ network, no `agy` login, no real model call.
   stays baseline-only; profiles default to the baseline and reject
   `inheritEnv: true`.
 - `test/process-termination.test.ts`: a same-group child that outlives the ACP
-  leader is still terminated (POSIX process-group kill).
+  leader is still terminated (POSIX process-group kill); confirmed termination
+  reports `terminated` and an already-gone group reports `exited`.
 - `test/transport.test.ts`: oversized inbound frames close the connection and
   reject pending requests; oversized outbound frames are rejected before write
   without closing the connection; malformed error replies and ambiguous
@@ -284,10 +288,10 @@ Linked .../node_modules/@oh-my-pi/pi-coding-agent -> .../packages/coding-agent
 
 $ bun run check
 $ tsc --noEmit
-44 pass
+46 pass
 0 fail
-211 expect() calls
-Ran 44 tests across 7 files.
+215 expect() calls
+Ran 46 tests across 7 files.
 ```
 
 The Nix dev shell evaluates (`nix eval --raw .#devShells.x86_64-linux.default.name`

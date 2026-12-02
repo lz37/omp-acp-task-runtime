@@ -69,9 +69,39 @@ describe("ACP process termination", () => {
 		expect(grandchild).toBeGreaterThan(0);
 		expect(alive(grandchild)).toBe(true);
 
-		await proc.terminate(500, 2_000);
+		expect(await proc.terminate(500, 2_000)).toBe("terminated");
+		expect(await proc.terminate(500, 2_000)).toBe("exited");
 
 		await waitFor(() => !alive(grandchild!), 5_000, "process group termination");
 		expect(alive(grandchild)).toBe(false);
+	});
+
+	it("reports confirmed termination after killing the group", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "acp-process-status-"));
+		cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+		const proc = AcpProcess.spawn({
+			command: process.execPath,
+			args: ["-e", "setInterval(() => {}, 1000)"],
+			cwd: dir,
+			env: process.env,
+			stderrLimitBytes: 4_096,
+		});
+
+		expect(await proc.terminate(500, 2_000)).toBe("terminated");
+	});
+
+	it("reports exited when the group is already gone", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "acp-process-exited-"));
+		cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+		const proc = AcpProcess.spawn({
+			command: process.execPath,
+			args: ["-e", "process.exit(0)"],
+			cwd: dir,
+			env: process.env,
+			stderrLimitBytes: 4_096,
+		});
+
+		await proc.exit;
+		expect(await proc.terminate(100, 500)).toBe("exited");
 	});
 });

@@ -18,7 +18,7 @@ Built against the landed core task-runtime API:
 | --- | --- |
 | Core checkout | `/path/to/oh-my-pi` |
 | Branch | `feat/external-task-runtime` |
-| Commit | `36bf084fcd3f5c1f383139a709c8fa16aabea1aa` |
+| Commit | `983fcb0a448fa675ff3d78f6c9db2f8d6d28c42f` |
 | Package version | `@oh-my-pi/pi-coding-agent@19.4.8` |
 | Contract docs | `docs/task-runtimes.md` |
 | Types | `packages/coding-agent/src/task/runtime/types.ts` |
